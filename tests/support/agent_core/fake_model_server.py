@@ -17,19 +17,13 @@ mark (`?` or `？`) is the operator talking to it while it works: the next
 reply answers it in a sentence and keeps working on the instruction (with the
 next move); one containing "just answer" gets a text-only answer, and the
 model goes on moving at its next call. An instruction containing "three"
-makes three moves, one containing "keep"
-moves until the operator stops it (Esc); one containing "bash" runs Pi's bash
-tool once (a listing of the workspace and whether a credential variable is
-visible) before reporting; one naming `@file` reads it with Pi's read tool;
-one asking for a script writes, edits and runs it (write, edit, bash); one
-naming ora-robot drives the robot from Pi's bash (`ora-robot call`: a look,
-then a move); one naming codemode writes a codemode script that looks and
-moves through `tools.*`; one asking it to "think too long" first answers with
-reasoning only, cut off at the output limit (`finish_reason: "length"`, no text,
-no tool call), then, after ORA's continuation, moves and reports as usual
-("always think too long": every reply is cut off); a request without tools
-(Pi's compaction or branch summary) gets a short summary. A streaming request (Pi's providers stream) is
-answered as server-sent events.
+makes three moves, one containing "keep" moves until the operator stops it
+(Esc); one asking it to "think too long" first answers with reasoning only,
+cut off at the output limit (`finish_reason: "length"`, no text, no tool call),
+then, after ORA's continuation, moves and reports as usual ("always think too
+long": every reply is cut off); a request without tools (Pi's compaction or
+branch summary) gets a short summary. A streaming request (Pi's providers
+stream) is answered as server-sent events.
 
 In either mode, ORA's provider probe (``ora providers test``, launch
 preflight's ``provider_marker``) is answered as a healthy provider answers it:
@@ -67,18 +61,6 @@ from pathlib import Path
 from ora.agent.providers.openai_wire_options import REQUEST_OPTION_FIELDS
 
 POSES = ([0, 0, 1.02], [0.05, 0, 1.05], [0, 0, 1.02])
-#: The robot from the agent's shell: the run's ora-robot client, through the Supervisor.
-ORA_ROBOT_COMMAND = (
-    "ora-robot call observation.dump_state > /dev/null && ora-robot call robot.submit_action --json "
-    "'{\"arm\": \"left\", \"pose\": {\"position_m\": [0.03, 0, 1.04], \"orientation_xyzw\": [0, 0, 0, 1]}}' "
-    "| python3 -c 'import json, sys; out = json.load(sys.stdin); "
-    "print(\"moved:\", out[\"ok\"], \"new step:\", out[\"observation\"][\"observation_step\"])'")
-#: The robot from a codemode script (Pi's sandbox): each call a tool call the Supervisor runs.
-CODEMODE_SCRIPT = (
-    "const looked = JSON.parse(await tools.observation_dump_state({}));\n"
-    "const moved = JSON.parse(await tools.robot_submit_action({arm: \"left\", pose: "
-    "{position_m: [0, 0, 1.02], orientation_xyzw: [0, 0, 0, 1]}}));\n"
-    "return {looked: looked.ok, moved: moved.ok, new_step: moved.observation.observation_step};")
 
 
 #: A code-mode program (ORA's bash, its robot library on a toolkit surface): the gripper closes, then opens.
@@ -90,7 +72,7 @@ CODE_MODE_PROGRAM = (
 CODE_MODE_SLOW_PROGRAM = (
     "python - <<'EOF'\nimport json, time\nfrom robot import tools\n"
     "closed = tools.close_gripper()\nprint('program moved:', json.dumps(closed, sort_keys=True)[:120])\n"
-    "print('waiting', flush=True)\ntime.sleep(60)\nprint('woke up')\nEOF")
+    "print('waiting', flush=True)\nopen('waiting', 'w').close()\ntime.sleep(60)\nprint('woke up')\nEOF")
 
 
 def code_mode_tools(request: dict) -> bool:
@@ -225,39 +207,6 @@ def play_reply(request: dict, state: dict) -> tuple[str, str | None, dict]:
                     {"command": CODE_MODE_SLOW_PROGRAM if slow else CODE_MODE_PROGRAM})
         said = [line for line in last_tool_text(request).replace("\\n", "\n").splitlines() if "program moved" in line]
         return (f"Done with \"{instruction}\": the program ran ({'moved' if said else 'no move printed'}).", None, {})
-    words = instruction.split()
-    file_ref = next((word[1:].strip(".,") for word in words if word.startswith("@") and len(word) > 1), None)
-    if file_ref is not None and other == 0:
-        return (f"Reading {file_ref}.", "read", {"path": file_ref})
-    if file_ref is not None:
-        said = last_tool_text(request).strip().splitlines()
-        return (f"Done with \"{instruction}\": {file_ref} says \"{said[0] if said else ''}\".", None, {})
-    if "script" in instruction.lower():
-        steps = [("Writing a small script.", "write", {"path": "hello.py", "content": "print('hello from play')\n"}),
-                 ("Editing the script.", "edit", {"path": "hello.py", "edits": [
-                     {"oldText": "hello from play", "newText": "hello from free play"}]}),
-                 ("Running it.", "bash", {"command": "python3 hello.py"})]
-        if other < len(steps):
-            return steps[other]
-        return (f"Done with \"{instruction}\": the script printed \"{last_tool_text(request).strip()}\".", None, {})
-    if "ora-robot" in instruction and other == 0:
-        return ("Driving the robot from the shell with ora-robot.", "bash", {"command": ORA_ROBOT_COMMAND})
-    if "ora-robot" in instruction:
-        return (f"Done with \"{instruction}\": {last_tool_text(request).strip()}", None, {})
-    if "codemode" in instruction and other == 0:
-        return ("Looking and moving from a codemode script.", tool_named(request, "codemode"),
-                {"code": CODEMODE_SCRIPT})
-    if "codemode" in instruction:
-        said = last_tool_text(request).strip().splitlines()
-        return (f"Done with \"{instruction}\": the script said {said[-1] if said else ''}", None, {})
-    if "bash" in instruction.lower() and other == 0:
-        return ("Checking the workspace with bash.", "bash",
-                {"command": "ls; if [ -n \"${ORA_PI_API_KEY:-}\" ]; then echo 'key visible: yes'; "
-                            "else echo 'key visible: no'; fi; echo \"credential variables: $(env | cut -d= -f1 | grep -ciE "
-                            "'api_?key|token|secret' || true)\""})
-    if "bash" in instruction.lower():
-        return (f"Done with \"{instruction}\": I listed the workspace with bash; no API key is visible to it.",
-                None, {})
     tools = {tool["function"]["name"] for tool in request.get("tools", [])}
     if {"observe", "set_gripper"} <= tools:
         # A closed-skills surface (RoboDojo's default): a look, or one gripper directive, then a report.

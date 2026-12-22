@@ -34,14 +34,17 @@ one world, the YAM station its one cell as it stands (``--rig-mode``,
 ``--no-perception`` its surface, backends/yam/play.py). The RunSpec is written by ``write_play_spec``, which imports a
 RoboTwin seed manifest by content.
 
-The run is Pi's own agent (ora-pi/src/play/): Pi's coding tools, commands,
+The run is Pi's own agent (ora-pi/src/play/): Pi's agent loop, commands,
 skills, context files and model registry, with ORA's robot tools and the
-Supervisor's authority over the world. The policy never receives the scene's
-task: ``task_instruction`` is the play framing, the task contract is withheld
-(episode-task-play-v2.md), check_task and the lifecycle tools are not
-advertised. Runs land under ``outputs/ora-play``, unscored (official_success
-null) and never learnable; each instruction is its own event (episode/play.py,
-docs/usage/play.md).
+Supervisor's authority over the world. By default the model gets those robot
+tools only: Pi's built-in coding tools, its codemode and any other non-robot
+tool are not declared (``--code-mode`` is the explicit exception, ORA's own
+sandboxed coding tools and robot library; a real cell refuses it). The policy
+never receives the scene's task: ``task_instruction`` is the play framing, the
+task contract is withheld (episode-task-play-v2.md), check_task and the
+lifecycle tools are not advertised. Runs land under ``outputs/ora-play``,
+unscored (official_success null) and never learnable; each instruction is its
+own event (episode/play.py, docs/usage/play.md).
 """
 
 from __future__ import annotations
@@ -123,8 +126,9 @@ def register(sub: Any) -> None:
     for switch in station_switches.SWITCHES:          # off by default (backends/yam/switches.py)
         parser.add_argument(switch.flag, action="store_true", help=switch.help)
     parser.add_argument("--code-mode", action="store_true",
-                        help="the agent works in ORA's code mode (bash and the robot library in ORA's sandbox, "
-                             "the environment baseline's policy.code_mode) instead of Pi's own tools and codemode")
+                        help="the agent works in ORA's code mode (ORA's read, write, edit and bash and the robot "
+                             "library in ORA's sandbox, the environment baseline's policy.code_mode) instead of "
+                             "the default robot-only tool set; refused on a real cell")
     parser.add_argument("--latency-profile", choices=("sim_benchmark", "realtime"),
                         help="what the run keeps on its control path (docs/reference/latency-profile.md): "
                              "realtime turns execution capture and preview pictures off (default: realtime on "

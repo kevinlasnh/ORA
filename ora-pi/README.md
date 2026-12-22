@@ -19,7 +19,7 @@ and static context slot, and may write only the run's agent evidence.
 | `src/context/` | The Context pipeline, ported byte for byte from the retired Python core: `stages/` the stage driver and the stages lossless retention runs as (management v6 and v8; [README](src/context/stages/README.md)), `native.ts` the pipeline and the `rewrite_compact_v1` projection, the rollout compactor, request assembly and size, context packs and the compact view; `memory/` the Context artifacts |
 | `src/provider/` | The OpenAI-compatible and Anthropic Messages wire projections, recovery, transport and the fake and replay providers |
 | `src/evidence/` | `agent-events.jsonl`, content-addressed artifacts, the session manifest and write durability |
-| `src/play/` | Free play (`ora play`): Pi's own agent as a coding agent, the image window, the robot socket for codemode scripts, a real cell's operator commands (`ora cell`, `cell.ts`) |
+| `src/play/` | Free play (`ora play`): Pi's agent loop, context and terminal UI, the robot tools only by default (`--code-mode`: ORA's sandboxed coding tools), the image window, the robot socket, a real cell's operator commands (`ora cell`, `cell.ts`) |
 | `src/rpc/`, `src/tui/` | Pi's RPC protocol for clients attached to a run (`bin/ora-rpc-attach`) and the terminal UI behind `ora attach`, `ora interactive` and session export |
 | `src/watch/` | The pi-tui front end of `ora watch` and `ora interactive --spec`, which starts `python -m ora.app.backend` |
 | `src/jcs.ts`, `src/pyjson.ts` | JSON canonicalization and Python-compatible JSON for values that cross the language boundary |

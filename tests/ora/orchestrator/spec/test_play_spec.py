@@ -405,8 +405,8 @@ def _robodojo_play(**play) -> dict:
 
 
 def test_robodojo_free_play_takes_its_baselines_code_mode_only_through_play_code_mode():
-    """``ora play --code-mode``: the baseline's code mode, the code planner and its free-play layer; Pi's own tools
-    (no policy.code_mode) otherwise, and a policy.code_mode named without play.code_mode is refused."""
+    """``ora play --code-mode``: the baseline's code mode, the code planner and its free-play layer; the robot-only
+    tool set (no policy.code_mode) otherwise, and a policy.code_mode named without play.code_mode is refused."""
     from ora.agent.composition.baseline import default_baseline_id, load_native_baseline
 
     baseline = load_native_baseline(ROOT, default_baseline_id("robodojo"))

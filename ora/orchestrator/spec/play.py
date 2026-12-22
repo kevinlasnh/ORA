@@ -17,7 +17,9 @@ session. ``play.context_images`` (default ``CONTEXT_IMAGES``) is how many of the
 latest observations and tool results keep their images in a model request, and
 with ``prune_at`` that the older ones leave in batches where an instruction begins.
 ``play.draw`` records how the scenes were drawn. Free play runs on the
-Pi agent core: it is Pi's own agent (ora-pi/src/play/).
+Pi agent core: it is Pi's own agent (ora-pi/src/play/), with the robot tools
+only by default (``play.code_mode`` is the explicit exception, ORA's own code
+mode; a real cell always stays robot-only).
 """
 
 from __future__ import annotations
@@ -33,6 +35,9 @@ from .values import RunSpecError, _positive_int
 PLAY_EXPERIMENT = "ora-play"
 PLAY_SCHEMA = "ora.play-session.v1"
 EPISODE_MODES = frozenset({"benchmark", "play"})
+#: Real-cell backends and rig modes (``ora-pi/src/play/cell.ts``): free play stays robot-only there.
+REAL_CELL_KINDS = frozenset({"yam"})
+REAL_CELL_RIG_MODES = frozenset({"read", "on"})
 #: A free-play request carries the images of only this many latest observation messages and tool
 #: results with images; older ones are one line of text each (ora-pi/src/play/context_images.ts).
 #: Sent in full, a long session outgrew the provider's body limit (HTTP 413 at 50.8 MB).
@@ -149,11 +154,16 @@ def resolve_play(
         raise RunSpecError("play.cell_setup is true or false")
     if setup and (runtime.get("kind") != "yam" or runtime.get("rig_mode") != "on"):
         raise RunSpecError("play.cell_setup runs a real cell's setup first: YAM on rig_mode on only")
-    # ``play.code_mode`` (``ora play --code-mode``): the agent works in ORA's code mode (bash and the robot library
-    # in ORA's sandbox, the environment baseline's ``policy.code_mode``) instead of Pi's own tools and codemode.
+    # ``play.code_mode`` (``ora play --code-mode``): the agent works in ORA's code mode (ORA's read, write, edit
+    # and bash and the robot library in ORA's sandbox, the environment baseline's ``policy.code_mode``) instead of
+    # the default robot-only tool set and Pi's own tools.
     code_mode = raw.get("code_mode", False)
     if type(code_mode) is not bool:
         raise RunSpecError("play.code_mode is true or false")
+    if code_mode and runtime.get("kind") in REAL_CELL_KINDS and runtime.get("rig_mode") in REAL_CELL_RIG_MODES:
+        # A real cell is always robot-only; refuse before a plan or launch is prepared. The Pi runtime
+        # repeats this check when the session starts (play/runtime.ts).
+        raise RunSpecError("code mode in free play is not available on a real cell yet")
     if code_mode and not policy.get("code_mode"):
         raise RunSpecError("play.code_mode needs policy.code_mode: the environment's baseline has no code mode "
                            "to default to (RoboDojo's has), so name one in policy.code_mode")

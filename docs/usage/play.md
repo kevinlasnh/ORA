@@ -7,14 +7,19 @@ for the next. You can also talk to it while it works: ask what it is doing, or
 change your mind, and it answers or switches without stopping. The episode does
 not end after an instruction.
 
-In free play the agent is Pi itself, working as a coding agent with the robot
-as a device. It has Pi's own conversation, compaction and model registry, Pi's
-coding tools (read, write, edit, bash) and its `codemode` tool in the run's
-workspace, and your Pi skills, prompt templates, `AGENTS.md` context files and
-extensions. ORA adds the robot tools, the scene and the Supervisor, which keeps
-authority over the world: one robot action at a time, each with its receipt and
-evidence, whether the model calls a robot tool or a script does
-([scripting the robot](#scripting-the-robot)).
+In free play the agent runs on Pi, with the robot as its device. Pi supplies
+the conversation, compaction, model registry and terminal UI, and your Pi
+settings, skills, prompt templates, themes, `AGENTS.md` context files and
+extensions are still loaded. By default the model gets the robot tools only:
+Pi's built-in coding tools (read, write, edit, bash), its `codemode` and any
+other non-robot tool (including tools your Pi extensions register) are not
+declared to it. ORA adds the robot tools, the scene and the Supervisor, which
+keeps authority over the world: one robot action at a time, each with its
+receipt and evidence ([scripting the robot](#scripting-the-robot)).
+`--code-mode` is the explicit exception: ORA's sandboxed code mode gives the
+model ORA's own `read`, `write`, `edit` and `bash` and the robot library
+instead ([code mode](#code-mode)). Your `!` lines still run in the run's
+workspace on the host; the model has no shell tool by default.
 
 ```bash
 ./scripts/ora play --env synthetic                         # choose a provider profile, then play
@@ -62,8 +67,8 @@ reads the run's capture and writes nothing; `q` ends it.
 | `/view` | Shows the operator view in the conversation: the environment's camera for you (a RoboTwin scene set's `operator_camera`, else RoboTwin's observer camera; a RoboDojo scene's third-person `operator_camera`; Synthetic's drawn front view), which the agent never receives. |
 | `/quit` | Ends the session. ORA evaluates and seals the run. |
 | `/stop` | Stops the run as an operator stop. The run stays incomplete, as any stopped run does. |
-| `!command` | Runs a shell command in the run's workspace. The agent sees the command and its output (`!!` keeps both out of the conversation). |
-| `@path` | Refers to a file. The agent reads it with its read tool. |
+| `!command` | Runs a shell command of yours in the run's workspace on the host. The agent sees the command and its output (`!!` keeps both out of the conversation). |
+| `@path` | Refers to a file in your message (Pi's file picker). The agent needs a file-reading tool to open it; default free play gives it none, so use `!command` or paste the text instead. |
 | `/model`, Ctrl+P | Chooses or cycles the model. ORA's provider profile is listed as provider `ora`; providers you have logged in to are listed beside it. Every request to the `ora` model carries the profile's `request_options` ([model APIs](../getting-started/model-apis.md)), as a benchmark run's requests do; a model of another provider gets none. |
 | `/thinking` | Sets the reasoning effort. |
 | `/login`, `/logout` | Manages provider credentials. They are stored in your user-level ORA config (`~/.config/ora/pi-auth.json`, or `$ORA_CONFIG_HOME`), never in the run. |
@@ -74,6 +79,13 @@ reads the run's capture and writes nothing; `q` ends it.
 | `/share`, `/bug` | Upload the conversation, or a bug report about it, after a confirmation that says what is sent and where. Nothing is uploaded without that confirmation. |
 | `/status`, `/help`, `/export`, Ctrl+O | As in [interactive sessions](interactive.md). |
 | Ctrl+D, `/detach` | Leaves the terminal. The session waits, and `ora attach` returns to it. |
+
+Your Pi configuration is still loaded: prompt templates and `/skill:name`
+expand when the instruction is delivered, `AGENTS.md` context files stay in
+the system prompt, and extensions run. With the robot tools only, Pi leaves its
+skills list out of the model's prompt (the model has no read or bash tool to
+load a skill file) and tools your extensions register other than the robot
+tools are not declared to the model.
 
 When a scene loads, its main camera image (or the operator view, when the
 environment has one) appears before your first instruction. Every new
@@ -149,7 +161,9 @@ and ffmpeg installed ([replay a finished run](remote.md#replay-a-finished-run)).
 
 When the plan drives a real robot cell (its `runtime.kind` is a real-cell
 backend, today `yam`, and its `runtime.rig_mode` is `read` or `on`), the
-terminal adds commands that act on the arms:
+terminal adds commands that act on the arms. A real cell is always robot-only:
+`--code-mode` is refused on a real cell (`code mode in free play is not
+available on a real cell yet`).
 
 | Command | Runs | Confirm first |
 |---|---|---|
@@ -268,10 +282,11 @@ route fails `tests/ora/app/test_web_cell.py`.
 | `/login`, `/logout` | available | available | Credentials live in the user-level ORA store, outside every run and its evidence. |
 | `/compact` | Pi's own compaction, plus automatic compaction | refused | ORA's context policy owns a benchmark run's context. |
 | `/tree`, `/fork`, `/new`, `/resume`, `/clone`, `/import` | available between instructions; the conversation moves, the world does not | refused | A benchmark run's history must be the one the robot lived. |
-| `!` shell, `@path` | available | refused | The agent's inputs are fixed by the plan. |
-| Pi's coding tools (read, write, edit, bash) | available, in the run's workspace | not advertised | The ToolSurface is part of the plan's identity. |
-| Pi's `codemode`, `ora-robot` from the shell | available; a script's robot calls go through the Supervisor (with `--code-mode`, ORA's own code mode instead) | not available | A benchmark run's actions are the model's own tool calls. |
-| Skills, prompt templates, `AGENTS.md`, your extensions | loaded from your Pi config | not loaded | They would change what the model sees. |
+| `!` shell | available to you: runs in the run's workspace on the host; the model has no shell tool | refused | The agent's inputs are fixed by the plan. |
+| `@path` | Pi's file picker; the model can open the file only with a file tool, which default free play does not give it | refused | The agent's inputs are fixed by the plan. |
+| Pi's coding tools (read, write, edit, bash) | not declared to the model; `--code-mode` gives ORA's own `read`, `write`, `edit` and `bash` in ORA's sandbox instead | not advertised | The ToolSurface is part of the plan's identity. |
+| Pi's `codemode`, `ora-robot` from the shell | not declared to the model; the run's robot socket stays for your `!` shell and external scripts; `--code-mode` gives ORA's code mode instead | not available | A benchmark run's actions are the model's own tool calls. |
+| Skills, prompt templates, `AGENTS.md`, your extensions | loaded from your Pi config; prompt templates and `/skill:name` expand, `AGENTS.md` stays in the prompt and extensions run; with robot tools only Pi omits its skills list and extension tools are not declared | not loaded | They would change what the model sees. |
 | `/reload`, `/trust`, `/debug` | available | refused | They reload or reveal resources a benchmark run does not use. |
 | `/share`, `/bug` | after a confirmation | refused | They upload the session outside the run. |
 | Esc | stops the running instruction | stops the run (operator stop) | A free-play session continues; a benchmark episode does not. |
@@ -607,7 +622,7 @@ the cell is measured:
 
 | Option | What changes |
 |---|---|
-| `--scripted-moves` | Adds the episode-task layer `ora/policy/environments/yam/play-scripted-moves-v1.md`: a pick and place the evidence already fixes runs as one `codemode` script that checks every receipt and stops at the first surprise, instead of a turn per move. It names the perception tools, so it needs `--service-report`. |
+| `--scripted-moves` | Adds the episode-task layer `ora/policy/environments/yam/play-scripted-moves-v1.md`, written for Pi's `codemode`: a pick and place the evidence already fixes runs as one checked script instead of a turn per move. The layer depends on Pi's `codemode`, which neither the default robot-only free play nor `--code-mode` (which gives ORA's code mode instead) offers, so the switch is refused until it is adapted. It names the perception tools, so it also needs `--service-report`. |
 | `--reach-query` | Sets `runtime.reach_query`: a `target_ik_unreachable` refusal also names `nearest_reachable_position_m`, the closest position at the target's height and approach that solves (within 20 cm, up to about 0.8 s of IK on the worker), and `nearest_reachable_offset_m`. Adds the layer `play-reach-query-v1.md`, which tells the model to read it rather than search a grid of dry runs. |
 | `--motion-timing` | Sets `runtime.motion_timing`: ORA's shared timing worker (TOPP-RA + Ruckig, under `ORA_TIMING_PYTHON`, which preflight starts) times each arm path under the station's own speed caps, with acceleration limits and a start and stop at rest, instead of the station's fixed-speed timing; moves take about 1.2 to 1.3 times as long ([motion speed](../reference/motion-speed.md#yam)). Adds no layer. |
 | `--motion-planner` | Sets `runtime.motion_planner`: ORA's shared cuRobo V2 planner (under `CUROBO_V2_PYTHON` with its source `CUROBO_V2_ROOT`, which preflight starts) plans the arm paths as on the simulators: a free-space move is one collision-free plan in the depth of the station's calibrated cameras, with the other arm in it, instead of the station's lift, traverse and descend; a precision or contact move stays a straight line, solved by the shared IK and checked against that depth. The station's timing, per-tick checks and refusal words stay ([planners](../../ora/environment/planners/README.md#the-yam-station)). Adds no layer, and the tools' descriptions still describe the station's own planning. |
@@ -650,44 +665,51 @@ Each image the model receives is named in the text right before it:
 
 ## Scripting the robot
 
-The robot is a device the agent can program, in two ways. Both reach the
-robot through the run's robot socket, so the Supervisor admits and executes
-every call of a script inside the running instruction, one action at a time,
-and returns the receipt and the new observation to the script. Each call is in
-the agent trace with its origin.
+By default the model cannot script the robot: free play is robot-only, so it
+acts only through ORA's robot tools, one call at a time, and every action still
+goes through the Supervisor. Scripting is for the people and programs around
+the model, and for ORA's code mode:
 
-- **Codemode (recommended).** The model writes a short JavaScript script that
-  Pi runs in its QuickJS sandbox, with no file system, network or shell: it
-  reaches the world only through `tools.<name>(...)`, for example
-  `JSON.parse(await tools.robot_submit_action({...}))`. A robot call resolves
-  to the Supervisor's answer (its `ok`, `receipt` and `observation`, or the
-  refusal). The trace marks these calls `origin: codemode` with the codemode
-  call that made them. Pi's `models` global (classifiers and image models on
-  your credentials) is not offered.
-- **`ora-robot` from the shell (full capability).** The agent's shell has
-  `ora-robot` on its `PATH` and the Python client `ora.robot_client` on its
-  `PYTHONPATH`, so a script in any language can look and act
-  (`ora-robot call robot.submit_action --json '{...}'`). The trace marks these
-  calls `origin: script` with the client and command line.
+- **Your `!` shell and external scripts.** In a default robot-only run the
+  agent core's environment carries `ORA_ROBOT_SOCKET`, an `ora-robot` command
+  on `PATH` and the `ora.robot_client` Python package on `PYTHONPATH`, so a
+  command you run with `!` or a script you start yourself can look and act
+  (`ora-robot call robot.submit_action --json '{...}'`; another process can
+  name the socket with `--socket` or `ORA_ROBOT_SOCKET`). The model has no
+  shell tool, so it cannot invoke them. Each call reaches the Supervisor inside
+  the running instruction, one action at a time, and the trace records it with
+  `origin: script` (the client and command line). A call outside a policy turn
+  is refused.
+- **ORA's code mode (`--code-mode`).** The model writes Python programs in
+  ORA's sandbox; each program reaches the robot through the `robot` library
+  (`tools.move_pose(...)`, `dry_run=True` for a plan without motion), and the
+  trace marks these calls `origin: code_mode` under the `bash` call that made
+  them. See [code mode](#code-mode).
+
+Pi's own `codemode` tool is not offered in free play: the default robot-only
+runtime does not declare it, and `--code-mode` replaces it with ORA's code
+mode.
 
 Once a script has acted in an instruction, a world-changing call the model
 then makes itself in the same turn is refused (`world_changed_by_script`): its
 turn began from an observation the world has left. The model can keep acting
-through scripts, or end its turn and act on a fresh observation.
+through scripts (in code mode), or end its turn and act on a fresh observation.
 
 ### Code mode
 
-`ora play --code-mode` plays in ORA's code mode instead: the environment
-baseline's `policy.code_mode` (RoboDojo's default baseline has one; the YAM
-station names the same contract itself, `library: extended`, `prompt: v3`;
-elsewhere a `--spec` names it), the plan's `play.code_mode: true`. The model's tools are
-ORA's `read`, `write`, `edit` and `bash`, and nothing of Pi's: no Pi built-in
-tool, no `codemode`, no `ora-robot`, no direct robot tool. A `bash` command runs
-in ORA's script sandbox, and its Python programs reach the robot through the
-`robot` library (`tools.move_pose(...)`, `dry_run=True` for a plan without
-motion), as in a benchmark episode in code mode. The prompt is the code planner
-with a free-play layer (`code-mode-play-v1.md`: the operator's instruction is
-the objective, a reply in words ends it, no task check or closing step).
+`ora play --code-mode` is the explicit exception to the robot-only default:
+free play runs in ORA's code mode, the environment baseline's
+`policy.code_mode` (RoboDojo's default baseline has one; the YAM station names
+the same contract itself, `library: extended`, `prompt: v3`; elsewhere a
+`--spec` names it), recorded as `play.code_mode: true`. The model's tools are
+ORA's `read`, `write`, `edit` and `bash` in place of the robot tools: Pi's
+built-in tools, its `codemode`, `ora-robot` and direct robot tools are not
+offered. A `bash` command runs in ORA's script sandbox, and its Python programs
+reach the robot through the `robot` library (`tools.move_pose(...)`,
+`dry_run=True` for a plan without motion), as in a benchmark episode in code
+mode. The prompt is the code planner with a free-play layer
+(`code-mode-play-v1.md`: the operator's instruction is the objective, a reply
+in words ends it, no task check or closing step).
 
 - Every robot call of a program goes through the Supervisor inside the
   command's call, one action at a time, and is in the agent trace with origin
@@ -698,18 +720,18 @@ the objective, a reply in words ends it, no task check or closing step).
   episode); such a command is one robot decision of the instruction.
 - Esc ends a running command between its calls (`stopped`: its sandbox is
   killed, its later calls are refused) and then the instruction.
-- On a real cell (YAM `--rig-mode read` or `on`), a stop at the cell ends the
-  whole program, not only its current motion: once a motion's receipt says the
+- On a real cell (YAM `--rig-mode read` or `on`) `--code-mode` is refused: a
+  real cell is always robot-only. An external `ora-robot` script that acts on
+  the cell still follows the cell's stop: once a motion's receipt says the
   operator or a guard stopped it (`guard_stop`: `/halt`, the page's stop, `ora
   cell stop-motion`, a guard) or the operator declined it
-  (`operator_declined`), the program's later world-changing calls in that turn
+  (`operator_declined`), the script's later world-changing calls in that turn
   are refused (`script_stopped_by_operator`); the next turn reads the fresh
-  observation and the operator's message. Pi's own `codemode` scripts and
-  `ora-robot` follow the same rule there.
+  observation and the operator's message. The model itself has no script in the
+  default robot-only run.
 - The terminal and the page draw each command as written, its robot calls as
   they happen (a dry run marked as a plan, with its picture), how it ended and
   the end of what it printed; Ctrl+O (the page: open the call) shows all of it.
-- Not on the YAM cell yet: a real cell's Esc stops only the current motion.
 
 ## What the agent receives, and what it does not
 
@@ -727,18 +749,26 @@ new objective, and that a reply without a tool call ends the instruction.
 Sessions planned before this layer bound `episode-task-play-v1`, in which a
 newer instruction replaced the running one.
 
+With the default robot-only runtime the prompt lists only the robot tools and
+Pi leaves its skills list out (the model has no read or bash tool to load a
+skill file). Your `AGENTS.md` context files, prompt templates and extensions
+are still loaded; tools your extensions register other than the robot tools
+are not declared. `--code-mode` swaps the robot tools for ORA's `read`,
+`write`, `edit` and `bash` and the robot library.
+
 The agent process runs with your environment and privileges, minus every
 credential variable: names containing `API_KEY`, `TOKEN`, `SECRET`,
 `PASSWORD`, `CREDENTIAL` or `AUTH` are removed before Pi or its shell starts.
 ORA's own provider key is passed to the agent process and removed from its
 environment before anything else runs. Its working directory is the run's
-workspace, and nothing gives it the simulator's internal state. Because it
-runs as you, the shell can still read any file you can read, including the
-credential store that `/login` writes. ORA does not add a sandbox of its own:
-Pi's isolation options run the shell in a local micro-VM (Gondolin), which
-needs hardware virtualization, or run all of Pi in Docker Sandboxes, which
-needs Docker access; where they run, they can be added as Pi extensions.
-Codemode is the sandboxed way to script.
+workspace, and nothing gives it the simulator's internal state. ORA adds no
+sandbox around the agent process: it runs as you, and your `!` shell and any
+Pi extension code can still read any file you can read, including the
+credential store that `/login` writes. The model has no shell or file tool by
+default; `--code-mode` runs its `read`, `write`, `edit`, `bash` and robot
+programs in ORA's bubblewrap sandbox instead. Pi's isolation options (a
+local micro-VM, Gondolin, or Docker Sandboxes) can be added as Pi extensions
+where the host supports them.
 
 ## Budgets
 
@@ -796,7 +826,7 @@ you, and the web page and the terminal show it.
 The agent trace records:
 
 - every model call, with the provider and model it used;
-- every tool call and result, including the robot tools and Pi's coding tools, and every call a codemode script or an `ora-robot` script made, with its origin;
+- every tool call and result, including the robot tools (and, with `--code-mode`, ORA's `read`, `write`, `edit` and `bash`), and every robot call an external script made (with `--code-mode`, a program's calls), with its origin;
 - every shell command and its output;
 - every change of model or reasoning effort;
 - every compaction and every move of the conversation.

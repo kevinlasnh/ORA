@@ -27,19 +27,21 @@ environment's official boundary. The model gets no checker code, predicate or
 reason. A `finish_episode` call that claims success is refused unless
 `check_task` reads true, and neither tool can set the official verdict.
 
-In free play ([`ora play`](play.md)) the agent is Pi working as a coding
-agent, and it has more:
+In free play ([`ora play`](play.md)) the model gets the plan's robot tools,
+without `check_task` or the lifecycle tools, and by default nothing else: Pi's
+built-in `read`, `write`, `edit` and `bash` tools, Pi's `codemode` and other
+non-robot tools (including tools your Pi extensions register) are not declared
+to it. The explicit exception is `--code-mode`, where the model gets ORA's own
+`read`, `write`, `edit` and `bash` and reaches the robot through ORA's `robot`
+library; its commands run in ORA's script sandbox, and a real cell always stays
+robot-only and refuses code mode ([code mode](play.md#code-mode)).
 
-- Pi's read, write, edit and bash tools, working in the run's workspace;
-- `!command` lines you type, which run in that workspace too;
-- Pi's `codemode` tool, which runs short JavaScript in a QuickJS sandbox with
-  no file system, network or shell, reaching the robot only through its tools;
-- `ora-robot` and the `ora.robot_client` Python client on the shell's path,
-  so a script in any language can call the robot tools.
-
-Free play does not advertise `check_task` or the lifecycle tools, and scripts
-may not call lifecycle tools. Every robot call a script makes still goes
-through the Supervisor, one action at a time.
+Your `!command` lines still run a shell of your own in the run's workspace on
+the host. The run also opens its robot socket: your `!` shell and external
+scripts can call the robot tools through `ora-robot` or
+`ora.robot_client`; the default robot-only model has no shell tool, so it
+cannot call them. Every robot call a script makes still goes through the
+Supervisor, one action at a time, and scripts may not call lifecycle tools.
 
 ## What the Supervisor enforces
 
@@ -99,22 +101,30 @@ success check is disabled for the scene.
 
 ## What ORA does not protect
 
-- **Free play runs as you.** Pi's bash and file tools, and your `!` lines, run
-  on the host with your user's permissions. ORA removes environment variables
-  whose names look like credentials before Pi starts, but the shell can still
-  read any file you can, including the key store that `/login` writes. ORA
-  adds no sandbox of its own; codemode is the sandboxed way to script. Pi's
-  own isolation options (a micro-VM or Docker Sandboxes) can be added as Pi
-  extensions where the host supports them.
-- **Your Pi configuration is loaded.** In free play your Pi skills, prompt
-  templates, `AGENTS.md` files and extensions are loaded. Treat them as code
-  that runs with the agent.
+- **Free play's agent process runs as you.** By default the model has no shell,
+  file or `ora-robot` tool, but the agent process still runs with your
+  environment and privileges (minus credential-shaped variables), and your `!`
+  lines and Pi extension code run on the host. ORA adds no sandbox around the
+  agent process: they can still read any file you can, including the key store
+  that `/login` writes. `--code-mode` runs the model's `read`, `write`, `edit`,
+  `bash` and robot programs in ORA's bubblewrap sandbox instead; a real cell
+  always stays robot-only and refuses code mode. Pi's own isolation options (a
+  micro-VM or Docker Sandboxes) can be added as Pi extensions where the host
+  supports them.
+- **Your Pi configuration is loaded.** In free play your Pi settings, skills,
+  prompt templates, themes, `AGENTS.md` files and extensions are still loaded,
+  and extension code runs with the agent. The default robot-only runtime does
+  not declare extension tools other than the robot tools to the model, and Pi
+  leaves its skills list out of the prompt without a read or bash tool; the
+  configuration is still loaded and is not isolated from the agent.
 - **Model API keys.** Keys live in environment variables or the user-level
   store (`pi-auth.json`, mode 0600, outside the repository). A plan records
   the profile and endpoint, never the key, and sealing refuses files whose
-  names look like credentials (outside a code-mode run's sandboxed workspace,
-  whose names the model chooses). Sealing does not scan file contents, so a key
-  printed by a free-play shell command would be kept in the trace.
+  names look like credentials (outside a benchmark code-mode run's sandboxed
+  workspace, whose names the model chooses; free play's workspace is checked
+  too). Sealing does not scan file contents, so a key printed by your `!` shell
+  command or an external script (or, in code mode, a command's output) would
+  be kept in the trace.
 - **Data sent to the model provider.** Every request carries the prompt, tool
   results and camera images to the endpoint you chose. Pick an endpoint whose
   data policy you accept.
@@ -135,7 +145,8 @@ success check is disabled for the scene.
 |---|---|---|---|---|
 | Benchmark run (`ora run`, `ora launch`) | The model alone | The plan's ToolSurface: read-only, proposal and lifecycle tools | Plan, requests and responses, tool calls, actions, receipts, images; evaluated and sealed | Yes, by the official boundary. Synthetic records `official_success: null`. |
 | Interactive (`ora interactive`, the task picker) | The model; you can steer and stop | The same ToolSurface; Pi's shell, file and session-rewriting commands are refused | As a benchmark run, plus each operator message as an event | The verdict is kept, but a run with any message is marked human-assisted and left out of autonomous success rates |
-| Free play (`ora play`) | You instruct; the model acts | Robot tools without `check_task` or lifecycle; Pi's coding tools, codemode, `ora-robot`, `!` lines | Everything above, plus shell commands and output, script calls with their origin, model switches and compactions | Never; `official_success: null` |
+| Free play (`ora play`) | You instruct; the model acts | Robot tools only, without `check_task` or lifecycle: no Pi read/write/edit/bash, codemode or `ora-robot` for the model; your `!` lines run on the host, and external scripts can use the robot socket | Everything above, plus your operator shell commands and output, external script calls with their origin (`script`), model switches and compactions | Never; `official_success: null` |
+| Free play in code mode (`ora play --code-mode`) | You instruct; the model acts | ORA's `read`, `write`, `edit` and `bash` in ORA's sandbox and the `robot` library, without direct robot tools; refused on a real cell | As free play, plus each program's robot calls with their origin (`code_mode`) | Never; `official_success: null` |
 | Remote and web (`ora-remote`, `ora web`, `ora watch`) | Whoever acts in the underlying run | The underlying mode's; the browser has no shell or file route, and the world view is read-only | Nothing new in the run; `ora web` writes nothing into it | As the underlying mode |
 
 See [interactive sessions](interactive.md#what-a-message-changes) and
@@ -149,9 +160,10 @@ an export, to anyone:
 
 - [ ] Read the provider requests and responses: they contain the full prompt,
       tool output and every image the model received.
-- [ ] For free play, read the shell commands and their output in the agent
-      trace and `native/robot-socket.jsonl`; they can include file contents
-      and absolute paths from your machine.
+- [ ] For free play, read your operator shell commands and their output in the
+      agent trace, `native/robot-socket.jsonl` for external scripts, and (with
+      `--code-mode`) the model's programs and their output; they can include
+      file contents and absolute paths from your machine.
 - [ ] Check `plan.json` for the provider endpoint and host profile names you
       do not want to publish.
 - [ ] Check HTML or JSONL session exports (`ora sessions export`) the same

@@ -12,7 +12,6 @@ from ora.agent.code_mode.contract import script_reads
 from ora.agent.composition.surface.tool_surface import resolve_tool_surface
 from ora.orchestrator.backends.yam.play import (
     NO_PERCEPTION_BUNDLE, NO_PERCEPTION_SURFACE, PLAY, SURFACE, YAM_CODE_MODE, YAM_PLAY_REACH_QUERY,
-    YAM_PLAY_SCRIPTED_MOVES,
     YAM_PROMPT_BUNDLE, with_rig,
 )
 from ora.orchestrator.play.scenes import PlaySceneError
@@ -79,7 +78,7 @@ def test_free_play_on_the_station_is_a_real_time_session_unless_asked_otherwise(
     assert benchmark["runtime"]["execution_capture"]["enabled"] is True
 
 
-def test_scripted_moves_and_the_reach_query_are_switches_each_adding_its_layer(workspace, monkeypatch):
+def test_the_reach_query_is_a_switch_and_scripted_moves_is_unavailable(workspace, monkeypatch):
     report = _readiness_report(workspace / "reports", monkeypatch)
     play_task = "ora/policy/prompt_bundles/templates/episode-task-play-v2.md"
 
@@ -87,16 +86,14 @@ def test_scripted_moves_and_the_reach_query_are_switches_each_adding_its_layer(w
         plan = resolve_run_spec(_compose("--rig-mode", "sim", "--service-report", str(report), *switches)[0])
         return [item["path"] for item in plan["policy_context"]["episode_task"]], plan["runtime"]
 
-    layers, runtime = layers_and_runtime("--scripted-moves")
-    assert layers == [play_task, YAM_PLAY_SCRIPTED_MOVES] and "reach_query" not in runtime
+    # The scripted-moves layer names Pi's codemode, which free play no longer offers: the switch is refused
+    # instead of composing a prompt whose tool does not exist.
+    with pytest.raises(ValueError, match="--scripted-moves needs Pi's codemode"):
+        _compose("--rig-mode", "sim", "--service-report", str(report), "--scripted-moves")
     layers, runtime = layers_and_runtime("--reach-query")
     assert layers == [play_task, YAM_PLAY_REACH_QUERY] and runtime["reach_query"] is True
-    layers, runtime = layers_and_runtime("--scripted-moves", "--reach-query")
-    assert layers == [play_task, YAM_PLAY_SCRIPTED_MOVES, YAM_PLAY_REACH_QUERY] and runtime["reach_query"] is True
     # The reach query needs no perception; scripted moves perceive with SAM3 and Contact-GraspNet.
     assert resolve_run_spec(_compose("--rig-mode", "sim", "--reach-query")[0])["runtime"]["reach_query"] is True
-    with pytest.raises(ValueError, match="--scripted-moves perceives with the yam_perception_v1 tools"):
-        _compose("--rig-mode", "sim", "--scripted-moves")
     with pytest.raises(ValueError, match="apply to --env yam only"):
         ora_play.compose_play(build_parser().parse_args(["play", "--env", "synthetic", "--reach-query"]))
     bad = _compose("--rig-mode", "sim", "--reach-query")[0]
@@ -151,6 +148,17 @@ def test_code_mode_on_the_station_names_the_extended_contract_and_its_code_layer
     # The pipelined next step predicts Pi's next tool call; ORA's code mode has none.
     with pytest.raises(RunSpecError, match="ORA's code mode has none to predict"):
         resolve_run_spec(_compose("--rig-mode", "sim", "--code-mode", "--pipeline-predict")[0])
+
+
+def test_code_mode_on_a_real_cell_is_refused_when_the_plan_resolves(workspace):
+    """A real cell is always robot-only: the refusal comes before a plan or launch is prepared."""
+    for rig_mode in ("read", "on"):
+        arguments = ["--rig-mode", rig_mode, "--code-mode"]
+        if rig_mode == "on":
+            arguments.append("--operator-present")
+        spec = _compose(*arguments)[0]
+        with pytest.raises(RunSpecError, match="code mode in free play is not available on a real cell yet"):
+            resolve_run_spec(spec)
 
 
 def test_the_shared_planner_is_a_switch_that_adds_no_layer_and_a_preflight_check(workspace, monkeypatch):

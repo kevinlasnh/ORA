@@ -122,8 +122,10 @@ file without running any tool twice.
 In a benchmark episode the core applies ORA's context composition and
 retention policy, and Pi commands that would change the model, reasoning
 effort, compaction or session are refused. In [free play](usage/play.md) the
-agent is Pi itself as a coding agent, with Pi's own context, compaction and
-coding tools, plus ORA's robot tools.
+agent is Pi itself, with Pi's own context, compaction, model registry and
+terminal UI. It gets ORA's robot tools only by default (no Pi coding tools,
+codemode or shell); `--code-mode` is the explicit exception, giving the model
+ORA's sandboxed coding tools and robot library.
 
 ORA's earlier Python Native core ran the same lifecycle in process. It was
 removed from ORA and remains only in the robot-harness repository; Pi
@@ -150,7 +152,7 @@ from autonomous success rates.
 | `ora watch` | Follow a live run or replay a finished one | Reads the recorded evidence only | No one; read-only | [Run and inspect](usage/runs.md) |
 | `ora web` | The conversation and cameras of a live run in the browser | A local web server connected to the run, opened with a one-time token | The model; you send messages or stop | [Web view](usage/remote.md#web-view) |
 | `ora-remote` | Use a run on a GPU server from your own computer | Runs any of the commands above on the server over one SSH connection | Whoever drives the wrapped command | [Remote GPU server](usage/remote.md) |
-| Codemode, `ora-robot` | Let the agent script the robot in free play | Each script call goes to the Supervisor like any other action; codemode runs in a sandbox | A script the agent writes | [Scripting the robot](usage/play.md#scripting-the-robot) |
+| Robot scripting (`ora-robot`, `--code-mode`) | Let your shell or external scripts drive the robot in free play, or the model's programs under `--code-mode` | Each script call goes to the Supervisor like any other action; `--code-mode` runs programs in ORA's sandbox | You or an external script; with `--code-mode`, the model | [Scripting the robot](usage/play.md#scripting-the-robot) |
 | JSON events and RPC | Drive or observe a run from another program | One controlling client and any number of observers; `ora watch --raw` prints the event stream | Your program | [Public interfaces](reference/public-interfaces.md) |
 | Python API | Load, resolve and validate plans; compose benchmark cells; call `run_episode` | In your own Python process; launches still go through the CLI | Your code | [Python API](api/README.md) |
 
@@ -166,9 +168,11 @@ It cannot set the official verdict. Tool refusals carry public constraints
 only, not private paths, object state or stack traces. In free play the scene's
 task language and success predicate are withheld as well.
 
-One caution for free play: the agent's shell runs as you, with credential
-variables removed, and ORA adds no sandbox around it, so the shell can read
-any file you can read. Codemode is the sandboxed way to script.
+One caution for free play: the agent process runs as you, with
+credential-shaped variables removed, and your `!` shell and Pi extension code
+run on the host; ORA adds no sandbox around them, so they can read any file you
+can read. The model has no shell tool by default; `--code-mode` runs its
+programs in ORA's sandbox.
 
 See [safety](usage/safety.md) for the operator-facing rules and
 [policy inputs and outputs](reference/policy-io.md) for the exact contract.

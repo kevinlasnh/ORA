@@ -1,30 +1,26 @@
-"""``ora play`` on Pi's own agent: instructions in turn, a stopped one, a shell, a scene reset and quit, one sealed run.
+"""``ora play`` on Pi's own agent, robot tools only: instructions in turn, a stop, reset and quit, one sealed run.
 
 A Synthetic free-play session runs in this process on the Pi core, which runs
-Pi as a coding agent (its own context, provider code and bash tool) against
-the scripted loopback model (``fake_model_server --play``: two moves, then a
-text report per instruction; "keep" moves until stopped; "bash" runs Pi's bash
-tool once; "ora-robot" drives the robot from that shell; "codemode" from a Pi
-codemode script). A second thread is the operator, through the run's own
-inbox (``play_session``): an instruction the agent reports, one it keeps
-working on while the operator talks to it (the message joins the running
-instruction and the agent keeps moving) until ``stop_instruction`` (Esc in
-the terminal), one that uses the
-shell, one that moves the robot with ``ora-robot`` from the shell, one that
-moves it from a codemode script, a scene reset, a last instruction, quit.
+Pi's agent loop (its own context and provider code) against the scripted
+loopback model (``fake_model_server --play``: two moves, then a text report per
+instruction; "keep" moves until stopped). Free play offers the ORA robot tools
+only: every request declares exactly ``robot_runtime_v2``'s wire names and none
+of Pi's built-in coding tools (read, write, edit, bash), its codemode or any
+other tool. A second thread is the operator, through the run's own inbox
+(``play_session``): an instruction the agent reports, one it keeps working on
+while the operator talks to it (the message joins the running instruction and
+the agent keeps moving) until ``stop_instruction`` (Esc in the terminal), a
+scene reset, a last instruction, quit.
 
 Each instruction is one pair of events and ends the way it should; the stopped
-one ends at a boundary (every request answered); the shell sees no credential;
-each script's robot call goes through the Supervisor with its origin (the
-shell's client, or the codemode call that made it) and each action has its
-receipt;
+one ends at a boundary (every request answered); every action the model
+submits goes through the Supervisor with its receipt and fresh observation;
 the operator view (Synthetic's drawn front view) is stored for every
-observation and no request, agent event or agent artifact carries it;
-every model call records the provider and model it used and carries the
-profile's request_options, on the wire too; the policy reads the
-play framing, never a task contract or verdict; the session completes,
-evaluates valid (its trace complete), seals, and is unscored and never
-learnable.
+observation and no request, agent event or agent artifact carries it; every
+model call records the provider and model it used and carries the profile's
+request_options, on the wire too; the policy reads the play framing, never a
+task contract or verdict; the session completes, evaluates valid (its trace
+complete), seals, and is unscored and never learnable.
 """
 
 from __future__ import annotations
@@ -35,7 +31,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -46,6 +41,11 @@ pytestmark = pytest.mark.usefixtures("pi_core")
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUEST_OPTIONS = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "provider": {"require_parameters": True}}
+#: ``robot_runtime_v2``'s five tools as the provider wire names them (``robot_runtime_v2/manifest.json``).
+ROBOT_TOOLS = {"observation_dump_state", "vision_inspect", "geometry_query", "robot_read_manual",
+               "robot_submit_action"}
+#: Pi's coding tools and codemode, which robot-only free play must not declare to the model.
+WITHHELD_TOOLS = {"read", "write", "edit", "bash", "codemode", "grep", "find", "ls"}
 
 
 def _operator(root: Path) -> None:
@@ -68,17 +68,13 @@ def _operator(root: Path) -> None:
     wait(lambda: play_session.count(root, "motion_receipt") >= moved + 2, "moves after the message")
     send("s1", "stop_instruction", "Esc")
     finished(2, "the stop")
-    send("b1", "instruction", "use bash to look at the workspace")
-    finished(3, "the shell instruction")
-    send("o1", "instruction", "move the left arm with ora-robot from the shell")
-    finished(4, "the ora-robot instruction")
-    send("c1", "instruction", "use codemode to look and move the left arm")
-    finished(5, "the codemode instruction")
+    send("i3", "instruction", "raise the left arm a little more")
+    finished(3, "the third report")
     send("r1", "reset", "/reset")
     wait(lambda: play_session.count(root, "play_scene_reset") == 1
          and play_session.phase(root) == "awaiting_instruction", "the second scene")
-    send("i3", "instruction", "lower the left arm")
-    finished(6, "the last report")
+    send("i4", "instruction", "lower the left arm")
+    finished(4, "the last report")
     send("q1", "quit", "/quit")
 
 
@@ -120,24 +116,22 @@ def test_a_free_play_session_runs_instructions_in_turn_and_seals_valid(tmp_path:
     assert result["official_success"] is None and result["verdict"] is None
     assert result["behavioral_sample_valid"] is False and result["human_intervention"] is True
     play = result["play"]
-    assert [item["ended"] for item in play["instructions"]] == ["reported", "operator_stopped"] + ["reported"] * 4
-    assert [item["instruction_id"] for item in play["instructions"]] == ["i1", "i2", "b1", "o1", "c1", "i3"]
-    assert [item["joined_messages"] for item in play["instructions"]] == [[], ["m1"], [], [], [], []]
-    assert play["delivered_instruction_count"] == 6
-    assert [item["scene_index"] for item in play["instructions"]] == [0, 0, 0, 0, 0, 1]
+    assert [item["ended"] for item in play["instructions"]] == ["reported", "operator_stopped", "reported", "reported"]
+    assert [item["instruction_id"] for item in play["instructions"]] == ["i1", "i2", "i3", "i4"]
+    assert [item["joined_messages"] for item in play["instructions"]] == [[], ["m1"], [], []]
+    assert play["delivered_instruction_count"] == 4
+    assert [item["scene_index"] for item in play["instructions"]] == [0, 0, 0, 1]
     assert play["instructions"][0]["decisions"] == 2 and play["instructions"][1]["decisions"] >= 2
-    # A script's action is a decision of its instruction, from the shell (ora-robot) or a codemode script.
-    assert [play["instructions"][index]["decisions"] for index in (3, 4)] == [1, 1]
+    assert [play["instructions"][index]["decisions"] for index in (2, 3)] == [2, 2]
     assert [scene["seed"] for scene in play["scenes"]] == [0, 0]  # Synthetic's one world, reloaded
     assert play["control_count"] == 3  # stop, reset, quit
 
     events = play_session.events(root)
     kinds = [event["type"] for event in events]
-    assert kinds.count("play_instruction_started") == kinds.count("play_instruction_finished") == 6
+    assert kinds.count("play_instruction_started") == kinds.count("play_instruction_finished") == 4
     messages = [event["payload"] for event in events if event["type"] == "operator_message"]
     assert [(item["id"], item["type"]) for item in messages] == [
-        (identity, "instruction") for identity in ("i1", "i2", "m1", "b1", "o1", "c1", "i3")]
-    assert kinds.count("script_action") == 2
+        (identity, "instruction") for identity in ("i1", "i2", "m1", "i3", "i4")]
     assert {event["record"]["command"]: event["record"]["status"] for event in events
             if event["type"] == "play_control"} == {"stop_instruction": "applied", "reset": "applied", "quit": "applied"}
     assert not (root / "native/official-verdict.json").exists()
@@ -154,6 +148,13 @@ def test_a_free_play_session_runs_instructions_in_turn_and_seals_valid(tmp_path:
     first = json.loads(requests[0])
     assert first["messages"][0]["role"] == "system" and "store" not in first and "max_tokens" in first, \
         "the ORA profile's request shape (system message, no store, max_tokens)"
+    # Robot-only free play: every request declares exactly the ORA robot tools, under their wire names,
+    # and none of Pi's built-in coding tools, its codemode or any other tool.
+    offered = [{tool["function"]["name"] for tool in json.loads(request).get("tools") or []} for request in requests]
+    assert offered and all(names == ROBOT_TOOLS for names in offered), offered
+    assert not [name for request in requests for name in
+                (tool["function"]["name"] for tool in json.loads(request).get("tools") or [])
+                if name in WITHHELD_TOOLS], "a withheld Pi tool or codemode was declared"
     # The profile's request_options go with every model call, as in an episode: in the recorded
     # requests and in every request the scripted model received.
     assert all({key: json.loads(request).get(key) for key in REQUEST_OPTIONS} == REQUEST_OPTIONS
@@ -196,34 +197,23 @@ def test_a_free_play_session_runs_instructions_in_turn_and_seals_valid(tmp_path:
              for path in (root / "native/agent-artifacts").iterdir() if path.is_file())]
     assert not [mark for mark in marks for text in trace if mark in text], "an operator view reached the agent trace"
 
-    shell =[event for event in agent if event["type"] == "tool_result" and event["payload"].get("name") == "bash"]
-    assert len(shell) == 2
-    output = (root / shell[0]["artifact_ref"]["path"]).read_text()
-    assert "key visible: no" in output and "credential variables: 0" in output
-    assert "moved: True" in (root / shell[1]["artifact_ref"]["path"]).read_text(), "ora-robot moved the arm"
-
-    # Every robot call a script made: through the Supervisor, with its origin (the shell's client, or
-    # the codemode call whose script made it), each action with its receipt.
-    def scripted(kind: str) -> list[dict[str, Any]]:
-        return [event for event in agent if event["type"] == "tool_call_proposed"
-                and (event["payload"].get("origin") or {}).get("kind") == kind]
-    assert [event["payload"]["name"] for event in scripted("script")] == ["observation.dump_state",
-                                                                            "robot.submit_action"]
-    assert scripted("script")[0]["payload"]["origin"]["client"] == "ora-robot"
-    (codemode,) = [event for event in agent if event["type"] == "tool_call_proposed"
-                   and event["payload"].get("name") == "codemode"]
-    from_script = scripted("codemode")
-    assert [event["payload"]["name"] for event in from_script] == ["observation.dump_state", "robot.submit_action"]
-    assert {event["payload"]["origin"]["parent_tool_call_id"] for event in from_script} == {codemode["tool_call_id"]}
-    (script_result,) = [event for event in agent if event["type"] == "tool_result"
-                        and event.get("tool_call_id") == codemode["tool_call_id"]]
-    said = "".join((root / script_result["artifact_ref"]["path"]).read_text().replace("\\", "").split())
-    assert '"looked":true' in said and '"moved":true' in said, said
-    script_actions = [event for event in agent if event["type"] == "action_proposed"
-                      and (event["payload"].get("origin") or {}).get("kind") in {"script", "codemode"}]
-    assert len(script_actions) == 2 and all(any(
-        receipt["type"] == "environment_receipt" and receipt.get("causal_parent_id") == action["event_id"]
-        for receipt in agent) for action in script_actions)
+    # The model's own calls are the only tool calls: robot.submit_action, each through the Supervisor.
+    proposed = [event for event in agent if event["type"] == "tool_call_proposed"]
+    assert proposed and {event["payload"]["name"] for event in proposed} == {"robot.submit_action"}
+    assert all(event["payload"].get("origin") is None for event in proposed), "the model's own calls, not a script's"
+    actions = [event for event in agent if event["type"] == "action_proposed"]
+    results = [event for event in agent if event["type"] == "tool_result"]
+    assert [event["payload"]["name"] for event in results] == ["robot.submit_action"] * len(actions)
+    assert all(event["payload"]["ok"] for event in results)
+    # Each action has its receipt and fresh observation, and the Supervisor counted one decision per action.
+    assert len(actions) == sum(item["decisions"] for item in play["instructions"])
+    for action in actions:
+        position = agent.index(action)
+        receipt = next(event for event in agent[position:] if event["type"] == "environment_receipt")
+        fresh = next(event for event in agent[position:] if event["type"] == "fresh_observation_published")
+        assert receipt["causal_parent_id"] == action["event_id"]
+        assert receipt["payload"]["action_id"] == action["payload"]["action_id"]
+        assert fresh["observation_step"] == action["observation_step"] + 1
 
     evaluation = evaluate(root)
     assert evaluation["status"] == "valid", evaluation["reasons"]

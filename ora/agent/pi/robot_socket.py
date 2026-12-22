@@ -1,4 +1,4 @@
-"""The robot socket of a free-play run: the agent's scripts call the robot through the Supervisor.
+"""The robot socket of a free-play run: scripts outside the model call the robot through the Supervisor.
 
 A free-play run (plan ``episode_mode: "play"``) opens it; a benchmark run opens
 it only for its code-mode scripts (plan ``policy.code_mode``, ``code_mode.py``),

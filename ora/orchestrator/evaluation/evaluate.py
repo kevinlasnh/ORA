@@ -438,7 +438,8 @@ MODEL_NAMED_DIRECTORY = "native/code-workspace/"
 
 def _sandboxed_code_mode(run_root: Path) -> bool:
     """Whether the run's plan has code mode (``policy.code_mode``; ``policy.glue_code`` before the rename) outside
-    free play, where Pi's own shell runs on the host and could write the workspace too."""
+    free play, where the operator's ``!`` shell and external scripts run on the host and could write the workspace
+    too."""
 
     try:
         plan = _load(run_root / "plan.json")

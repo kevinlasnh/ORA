@@ -175,9 +175,10 @@ async function main(): Promise<void> {
       core.start();
       runtime = await createPlayRuntime(core, play, {
         sessionDir, sessionFile: null, extensions: tui === null ? [] : [tui.extension()], apiKey,
-        // On a real cell the model gets the robot tools only (play/runtime.ts robotToolsOnly); in code mode,
-        // ORA's coding tools and the robot library (codeMode).
-        robotToolsOnly: readRealCell(params.run_root) !== null,
+        // Free play offers the robot tools only (play/runtime.ts robotToolsOnly): Pi's built-in coding
+        // tools, codemode and any non-robot tool are not declared to the model. ORA's explicit code mode
+        // (--code-mode) keeps its own coding tools; a real cell always stays robot-only and refuses code mode.
+        robotToolsOnly: readRealCell(params.run_root) !== null || params.play.code_mode !== true,
         codeMode: params.play.code_mode === true,
       });
       session = runtime.session;

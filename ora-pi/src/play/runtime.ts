@@ -1,20 +1,21 @@
-// The Pi runtime of a free-play run: Pi as the user runs it, plus the robot.
+// The Pi runtime of a free-play run: Pi's agent loop, the user's Pi resources, plus the robot.
 //
 // Unlike a benchmark run's runtime (core/pi_bridge.ts: in-memory settings, no
 // skills, templates, themes, context files or built-in tools, compaction and
 // retries off, ORA's own context and provider), this one loads the user's Pi:
 // their settings, skills, prompt templates, themes, AGENTS.md context files
-// and extensions from their agent dir, Pi's coding tools (read, write, edit,
-// bash) in the run's workspace, Pi's compaction and retries, and Pi's model
-// registry. Credentials from /login go to a user-level ORA store outside the
-// run. Pi's codemode tool is on: the model may write a JavaScript script that
-// calls the tools from Pi's sandbox; a script's robot calls go through the
-// run's robot socket, as `ora-robot` from the shell does. ORA adds
-// (oraPlayExtension): its provider profile as the `ora` provider, the robot
-// tools, the system layers, the operator's inbox before every model call, and
-// the evidence of everything that happens. The profile's request_options are
-// part of the `ora` model itself, so every request Pi builds for it carries
-// them, and no other provider's model does.
+// and extensions from their agent dir, Pi's compaction and retries, and Pi's
+// model registry. Credentials from /login go to a user-level ORA store outside
+// the run. By default the model gets the robot tools only (robotToolsOnly): Pi's
+// built-in coding tools (read, write, edit, bash), its codemode and every other
+// non-robot tool are not declared. ORA's explicit code mode (--code-mode) keeps
+// its own sandboxed coding tools and robot library instead; a real cell always
+// stays robot-only and refuses code mode. ORA adds (oraPlayExtension): its
+// provider profile as the `ora` provider, the robot tools, the system layers,
+// the operator's inbox before every model call, and the evidence of everything
+// that happens. The profile's request_options are part of the `ora` model
+// itself, so every request Pi builds for it carries them, and no other
+// provider's model does.
 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -341,10 +342,11 @@ export interface PlayRuntimeOptions {
   sessionDir: string;
   sessionFile: string | null;
   /**
-   * A real cell (play/cell.ts): no coding tools and no codemode. Bash, file writes or a
-   * codemode script on the cell's computer could reach its buses and drivers directly,
-   * around the Supervisor, its admission and the operator's approval; the robot tools,
-   * which go through them, are all the model gets.
+   * The robot tools only (play/cell.ts and every free-play run): no Pi built-in coding tools,
+   * no codemode and no other non-robot tool. On a real cell, bash, file writes or a codemode
+   * script on the cell's computer could reach its buses and drivers directly, around the
+   * Supervisor, its admission and the operator's approval; in free play the robot tools are
+   * all the model gets, so every action goes through the Supervisor.
    */
   robotToolsOnly?: boolean;
   /**
@@ -369,6 +371,12 @@ export async function createPlayRuntime(core: OraCore, driver: PlayDriver, optio
   }
   // Pi's codemode and built-in tools, unless ORA's own tools are all the model gets.
   const piTools = !options.robotToolsOnly && !options.codeMode;
+  // The wire names the plan advertises: the robot tools in robot-only free play, ORA's coding tools
+  // (and any script-callable tools) in code mode. ORA's extension registers the same names; the
+  // allowlist keeps Pi's built-ins, codemode and any user extension's tools out of the model's tool
+  // list in both modes.
+  const advertisedTools = [...new Set(core.config.tools.definitions
+    .map((definition: Json) => wireName(String(definition.function?.name ?? ""))))].filter(Boolean);
   const createRuntime = async ({ cwd: runtimeCwd, agentDir: runtimeAgentDir, sessionManager, sessionStartEvent }: Json) => {
     const settingsManager = SettingsManager.create(runtimeCwd, runtimeAgentDir);
     const modelRuntime = await ModelRuntime.create({
@@ -388,8 +396,7 @@ export async function createPlayRuntime(core: OraCore, driver: PlayDriver, optio
     } as Json);
     const created = await createAgentSessionFromServices({
       services, sessionManager, sessionStartEvent,
-      ...(options.codeMode ? { noTools: "builtin" }
-        : options.robotToolsOnly ? { noTools: "builtin", excludeTools: ["bash", "codemode", "write", "edit"] }
+      ...(options.codeMode || options.robotToolsOnly ? { noTools: "builtin", tools: advertisedTools }
         : { tools: ["+codemode"] }),
     } as Json);
     driver.session = created.session;

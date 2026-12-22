@@ -22,22 +22,31 @@ for the next. A message sent while it works joins the running instruction.
     /view             the operator view: a camera for you, never for the agent
     /quit             end the session; ORA evaluates and seals the run
     /stop             operator stop; the run stays incomplete
-    !command          a shell command in the run's workspace (!! keeps it out of the conversation)
+    !command          a shell command of yours in the run's workspace (!! keeps it out of the conversation)
     /model, Ctrl+P    choose or cycle the model; /thinking sets the reasoning effort
     Ctrl+D, /detach   leave the terminal; `ora attach` comes back
 
 ## What the agent has
 
-The agent is Pi as a coding agent with the robot as a device: read, write,
-edit and bash in the run's workspace, codemode (JavaScript in a QuickJS
-sandbox that reaches the robot only through its tools), your Pi skills,
-prompt templates, AGENTS.md files and extensions, and `ora-robot` with the
-`ora.robot_client` Python client on its shell's path. Every robot call, from
-the model or from a script, goes through the Supervisor one action at a time,
-with its receipt. Free play offers no check_task or lifecycle tool, and the
-scene's task language and success predicate are withheld.
+The agent runs on Pi with the robot as its device. By default the model gets
+ORA's robot tools only: Pi's read, write, edit and bash tools, its codemode
+and any other non-robot tool are not declared to it. Every robot call goes
+through the Supervisor one action at a time, with its receipt. Your Pi
+settings, skills, prompt templates, AGENTS.md files and extensions are still
+loaded; with the robot tools only Pi leaves its skills list out of the prompt
+and extension tools other than the robot tools are not declared. Free play
+offers no check_task or lifecycle tool, and the scene's task language and
+success predicate are withheld.
 
-Pi's shell runs as you and can read any file you can (`ora help safety`).
+`--code-mode` is the explicit exception: the model gets ORA's `read`, `write`,
+`edit` and `bash` in ORA's sandbox and the robot library, and every robot call
+still goes through the Supervisor. A real cell is always robot-only and refuses
+`--code-mode`.
+
+The agent process runs as you; your `!` shell and any Pi extension code can
+read any file you can (`ora help safety`). In default robot-only runs the robot
+socket remains for your `!` shell and external scripts, which can use
+`ora-robot` or `ora.robot_client`; the model itself has no shell tool.
 
 ## Budgets
 
@@ -50,7 +59,7 @@ instruction's budget runs out, it ends and the session waits.
 A session is one run under `outputs/ora-play/`, evaluated and sealed at
 `/quit`. It is never scored (`official_success: null`) and never learnable
 (`free_play_session`), so it reaches no score and no SFT export. The agent
-trace records every model call, tool call, script call with its origin,
-shell command, model change and compaction.
+trace records every model call, tool call, script call with its origin, your
+`!` shell command, model change and compaction.
 
 More: docs/usage/play.md. Every option: `ora play --help`.

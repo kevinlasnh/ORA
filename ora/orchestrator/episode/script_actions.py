@@ -1,7 +1,7 @@
-"""The Supervisor's side of a free-play script's world-changing call (``ora-robot``).
+"""The Supervisor's side of an external free-play script's world-changing call (``ora-robot``).
 
-In a free-play run (plan ``episode_mode: "play"``) the agent's scripts reach
-the robot through the policy session's robot socket
+In a free-play run (plan ``episode_mode: "play"``) scripts run outside the
+model reach the robot through the policy session's robot socket
 (``ora/agent/pi/robot_socket.py``). Every script call runs on this, the
 Supervisor's, thread while a policy turn is active -- the policy session waits
 on its agent core's ``act`` -- so world changes stay one at a time and a

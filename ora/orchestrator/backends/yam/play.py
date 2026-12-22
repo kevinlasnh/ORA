@@ -38,8 +38,10 @@ from . import switches
 TASK = "operator_task"
 SURFACE = switches.PERCEPTION_SURFACE
 YAM_PROMPT_BUNDLE = "ora/policy/prompt_bundles/current_v4/yam-station-perception-native_api-v4.yaml"
-#: ``ora play --scripted-moves`` (off by default): a pick and place the station can already plan runs as one codemode
-#: script, checking each receipt, instead of a turn per move (15-22 model calls one move at a time, 2026-11-14).
+#: ``ora play --scripted-moves`` (off by default): a pick and place the station can already plan would run as one
+#: codemode script, checking each receipt, instead of a turn per move (15-22 model calls one move at a time,
+#: 2026-11-14). It needs Pi's codemode, which the default robot-only free play and ``--code-mode`` do not offer: the
+#: layer is kept for a later adaptation and the switch is not usable until then.
 YAM_PLAY_SCRIPTED_MOVES = switches.SCRIPTED_MOVES.layer
 #: ``ora play --reach-query`` (off by default): an unreachable target's refusal names the nearest position that solves
 #: (``runtime.reach_query``), and this layer tells the model to read it rather than search a grid of dry runs.
@@ -239,6 +241,10 @@ def with_station_options(spec: dict[str, Any], *, chosen: Collection[str] = (),
     unknown = set(chosen) - {switch.name for switch in rows}
     if unknown:
         raise ValueError(f"unknown YAM station switches: {sorted(unknown)}")
+    if "scripted_moves" in chosen:
+        # The layer names Pi's codemode, which robot-only free play (and ORA's --code-mode) does not offer.
+        raise ValueError("--scripted-moves needs Pi's codemode, which free play no longer offers; "
+                         "the switch is unavailable until the layer is adapted")
     if code_mode:
         # ORA's code mode (``ora play --code-mode``): the station is no baseline instance, so the contract is named
         # here, the one the RoboDojo toolkit baseline defaults to. A stop at the cell ends the whole script, not only

@@ -2,8 +2,11 @@
 //
 // A benchmark turn is ORA's: the `context` hook replaces Pi's messages with
 // ORA's projection and the `ora` provider runs ORA's exchange. Free play runs
-// Pi as a coding agent instead: Pi's own messages, compaction, model registry
-// (/model, /login) and coding tools, with the robot as a device:
+// Pi's agent loop instead: Pi's own messages, compaction and model registry
+// (/model, /login), with the robot as a device. By default the model gets the
+// robot tools only (play/runtime.ts robotToolsOnly); ORA's explicit code mode
+// (--code-mode) supplies its own sandboxed coding tools and robot library
+// instead, and Pi's built-in coding tools and codemode are never declared:
 //   - the Supervisor still drives one act per observation; an act is one Pi
 //     run, started by the scene's observation (a custom message the model
 //     reads) and, at an instruction's start, the operator's instruction as a
@@ -51,7 +54,7 @@ type Json = any;
 
 /** What Python's PiPlanner sends for a free-play run (init params `play`). */
 export interface PlayInit {
-  /** The run's workspace: the cwd of Pi's coding tools and shell. */
+  /** The run's workspace: the cwd of the operator's `!` shell. */
   workspace: string;
   /** User-level credential store for /login (outside the run). */
   auth_path: string;

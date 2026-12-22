@@ -1,8 +1,9 @@
 """The agent trace of a free-play run (``episode_mode: "play"``): complete, not benchmark-shaped.
 
 A free-play run is Pi's own agent (ora-pi/src/play/): its model calls are Pi's
-provider requests, its context is Pi's, and the agent may call Pi's coding
-tools and run shell commands. Its trace is therefore checked for integrity and
+provider requests, its context is Pi's, and the model gets the robot tools
+only by default (``--code-mode`` gives it ORA's sandboxed coding tools instead).
+Its trace is therefore checked for integrity and
 completeness only, not against the benchmark's request, context and
 decision grammar (``trajectory.verify_agent_trace``):
 

@@ -153,9 +153,10 @@ baseline catalog's own sha256.
 
 A RunSpec's own `policy.code_mode` wins. `"code_mode": null` (or `false`)
 keeps tool calls, and resolves to the plan tool-call RunSpecs resolved to before
-the default (no `code_mode` key). Free play gets no default (it has Pi's own
-codemode), and neither does a plan with a context pack, which composes with tool
-calls. `robodojo_toolkit_v6` (and its surface `robodojo_placement_toolkit_v5`)
+the default (no `code_mode` key). Free play gets no default from its baseline
+(it is robot-only by default; `ora play --code-mode` names its code mode
+explicitly through `play.code_mode`), and neither does a plan with a context
+pack, which composes with tool calls. `robodojo_toolkit_v6` (and its surface `robodojo_placement_toolkit_v5`)
 names none, so its plans stay tool calls; naming `robodojo_placement_toolkit_v6`
 selects `robodojo_toolkit_v7`, code mode included. The other backends' default,
 `native_full_explicit_motion_direct_v4`, names none. The choice reads the

@@ -422,6 +422,14 @@ session. Neither the token nor the cookie is logged.
   starting with `scene`, all on the plan's task;
 - `instruction_budgets` holds `max_robot_decisions`, `max_model_calls` and
   `wall_time_s`, each at most the session's `budgets`;
+- `code_mode` (optional, `ora play --code-mode`; `true`, `false` or absent) runs the
+  session in ORA's code mode instead of the default robot-only free play: the
+  policy's `policy.code_mode` contract (required; RoboDojo's default baseline
+  and the YAM station name one), with ORA's `read`, `write`, `edit` and `bash`
+  and the robot library in ORA's sandbox in place of the robot tools. Absent or
+  false keeps the robot tools only. `play.code_mode: true` without
+  `policy.code_mode`, and `policy.code_mode` without `play.code_mode`, are
+  refused; a real cell always stays robot-only and refuses code mode;
 - `context_images` (default `{"observations": 3, "tool_results": 3,
   "prune_at": 20}`, each 1 to 50, `prune_at` at least the other two) is which
   observation messages and tool results with images keep their images in a
@@ -488,8 +496,12 @@ tools. The backend's own identity checks still compare
 The Pi core runs a free-play act as Pi's own agent (`ora-pi/src/play/`).
 
 - **Pi:** the user's Pi configuration (`PI_CODING_AGENT_DIR` or Pi's default),
-  Pi's coding tools with the run's `sandbox/workspace` as their working
-  directory, Pi's context and compaction, and Pi's model registry. The ORA
+  Pi's agent loop, context and compaction, and Pi's model registry; the run's
+  `sandbox/workspace` is the agent process's working directory. Pi's commands,
+  skills, prompt templates, themes, `AGENTS.md` context files and extensions
+  are loaded; with the robot tools only Pi leaves its skills list out of the
+  model's prompt (there is no `read` or `bash` tool to load a skill file) and
+  extension tools other than the robot tools are not declared. The ORA
   provider profile is registered as provider `ora`. Its `request_options` are
   the `ora` model's sampling parameters, so every request Pi builds for that
   model (a turn, compaction, a branch summary) carries them, validated and
@@ -497,15 +509,23 @@ The Pi core runs a free-play act as Pi's own agent (`ora-pi/src/play/`).
   model does. A profile that names its own `reasoning` object has Pi state the
   reasoning effort as `reasoning_effort`, as the episode provider does. A Pi
   `models.json` that overrides the `ora` model's sampling ends the start.
+- **Tool set:** by default the model gets the robot tools only
+  (`robotToolsOnly`): Pi's built-in coding tools (`read`, `write`, `edit`,
+  `bash`), its `codemode` and any other non-robot tool are not declared, and
+  every robot action goes through the Supervisor. `--code-mode`
+  (`play.code_mode`) is the explicit exception: ORA's own `read`, `write`,
+  `edit` and `bash` and the robot library run in ORA's sandbox, with no direct
+  robot tools; a real cell always stays robot-only and refuses code mode.
 - **Robot tools:** they stay Python tools. A world-changing call ends Pi's
   run, and the Supervisor executes it.
-- **Scripts:** Pi's `codemode` tool is on, without its `models` global. A
-  codemode script's robot call reaches the run's robot socket, as `ora-robot`
-  from the shell does: the Supervisor runs it inside the turn, and the trace
-  records it with `payload.origin.kind` `codemode` and the codemode call that
-  made it (`parent_tool_call_id`); the socket names a call codemode only when
-  the agent process itself made it. A script's other nested calls carry the
-  same origin.
+- **Scripts:** no model script runs by default. The robot socket is still
+  opened for the operator's `!` shell and external scripts
+  (`payload.origin.kind` `script`), which the Supervisor runs inside the turn.
+  Under `--code-mode` the model's programs reach the robot through the `robot`
+  library, and the trace records their calls with `payload.origin.kind`
+  `code_mode` and the `bash` call that made them (`parent_tool_call_id`); a
+  program's other nested calls carry the same origin. Pi's `codemode` is not
+  offered; runs sealed while it was offered keep `origin.kind` `codemode`.
 - **Credentials:** the agent process gets the user's environment minus
   credential-shaped variables. `/login` writes the user-level store
   (`$ORA_CONFIG_HOME` or `~/.config/ora`, file `pi-auth.json`) in every mode,
@@ -676,7 +696,7 @@ eligibility adds `free_play_session`, and `seal.json` carries
 
 ## Episode evidence
 
-The run directory binds `plan.json`, `preflight.json`, `launch.json`, process identity, canonical events, policy-state/trajectory evidence, public observations, action proposals and measured receipts. `native/agent-session.json` (`ora.native-policy-session.v1`) records the core that ran in `agent_core` (`pi` or `native`); preflight's `agent_core` check records the Node binary, its version and the Pi version. A Pi-core run also keeps `native/pi-session/` (the Pi session file, the durable conversation record), `native/pi-core.log` and, after a restart of the core, `native/pi-restarts.jsonl`. A free-play run's robot socket adds `native/robot-socket.json` (its address), `native/robot-socket.jsonl` (every request and its outcome) and `native/robot-client/` (the client copy on the agent's `PATH`); its script calls are in the agent trace with `payload.origin` and its script actions in `events.jsonl` as `script_action` (see [free-play robot scripting](public-interfaces.md#free-play-robot-scripting)). `result.json` records termination/state and the official environment verdict; `evaluation.json` repeats the plan's `evidence_tier`, `result_tier` and partition name. Provider requests/responses and content-addressed artifacts are archived for reconstruction; exact filenames and schemas are owned by the evidence modules and validated by their tests.
+The run directory binds `plan.json`, `preflight.json`, `launch.json`, process identity, canonical events, policy-state/trajectory evidence, public observations, action proposals and measured receipts. `native/agent-session.json` (`ora.native-policy-session.v1`) records the core that ran in `agent_core` (`pi` or `native`); preflight's `agent_core` check records the Node binary, its version and the Pi version. A Pi-core run also keeps `native/pi-session/` (the Pi session file, the durable conversation record), `native/pi-core.log` and, after a restart of the core, `native/pi-restarts.jsonl`. A free-play run's robot socket adds `native/robot-socket.json` (its address) and `native/robot-socket.jsonl` (every request and its outcome); a robot-only run also installs `native/robot-client/` (the client copy on the agent's `PATH`), and its external script calls are in the agent trace with `payload.origin` and its script actions in `events.jsonl` as `script_action` (see [free-play robot scripting](public-interfaces.md#free-play-robot-scripting)). Under `--code-mode` free play opens the socket without a client and records its programs' calls with `payload.origin.kind` `code_mode`. `result.json` records termination/state and the official environment verdict; `evaluation.json` repeats the plan's `evidence_tier`, `result_tier` and partition name. Provider requests/responses and content-addressed artifacts are archived for reconstruction; exact filenames and schemas are owned by the evidence modules and validated by their tests.
 
 The rollout compactor's calls are recorded as `context_compactor_attempt`, `context_compactor_response` and `context_compactor_failed` in the agent trace. With a [bound compactor](#context-compactor), each of the three payloads adds `provider_binding: {provider_profile, model, endpoint}`, the attempt's `model` and `provider_protocol` are the binding's, and the run's native metrics list the bindings under `context_compactor.provider_bindings`. Without a binding the payloads have no such key.
 
@@ -1488,7 +1508,7 @@ The agent core's own check of each provider request (`causalMessageViolations`, 
 
 Readers of a run without its sandbox: `ora export` archives every sealed file it still has plus `sandbox/hashes.json` (a removed file is accepted when the manifest lists it with the sealed sha256 and size); `ora export-sft` reads no sandbox file and proceeds; `ora evaluate` (and revalidation) refuse with the message that the sandbox files were not saved, and the `evaluation.json` written at seal time stands. Toolkit replay, the viewer and execution capture never read `sandbox/`. Execution capture is a separate option, `runtime.execution_capture` (enabled, 10 fps by default).
 
-Evaluation validates source/action/trace/artifact boundaries before sealing. A seal binds the immutable inventory and final trace identity. The inventory (`evaluate.inventory`) refuses a symbolic link (the sandbox's reserved instruction aliases aside), a hard link, a non-regular file and a path named like a credential (`CREDENTIAL_NAME_FRAGMENTS`: `credential`, `api-key`, `auth.json`), except under `native/code-workspace/` in a code-mode run outside free play (`MODEL_NAMED_DIRECTORY`, 2026-11-04): only the policy's `write` and `edit` calls and its commands write there, in a sandbox with a cleared environment that binds no run, home directory or credential store, so a name there is the model's and says nothing of the file (`spots_auth.json` held measured hole positions and refused a run's seal). In free play Pi's own shell runs on the host, and the rule applies there too. A failed seal is recorded as a refusal. Later revalidation writes separate reports without changing the original run. Synthetic's `official_success` remains `null`; only a benchmark's official boundary may supply a boolean.
+Evaluation validates source/action/trace/artifact boundaries before sealing. A seal binds the immutable inventory and final trace identity. The inventory (`evaluate.inventory`) refuses a symbolic link (the sandbox's reserved instruction aliases aside), a hard link, a non-regular file and a path named like a credential (`CREDENTIAL_NAME_FRAGMENTS`: `credential`, `api-key`, `auth.json`), except under `native/code-workspace/` in a code-mode run outside free play (`MODEL_NAMED_DIRECTORY`, 2026-11-04): only the policy's `write` and `edit` calls and its commands write there, in a sandbox with a cleared environment that binds no run, home directory or credential store, so a name there is the model's and says nothing of the file (`spots_auth.json` held measured hole positions and refused a run's seal). In free play the agent process and the operator's `!` shell run on the host, and the rule applies there too. A failed seal is recorded as a refusal. Later revalidation writes separate reports without changing the original run. Synthetic's `official_success` remains `null`; only a benchmark's official boundary may supply a boolean.
 
 ## Credentials and launch
 

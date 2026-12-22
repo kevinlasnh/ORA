@@ -1,23 +1,20 @@
-"""A free-play Synthetic session whose script drives the robot through ``ORA_ROBOT_SOCKET``, on the Pi core.
+"""A free-play Synthetic session whose external script drives the robot through ``ORA_ROBOT_SOCKET``, on the Pi core.
 
 The plan is ``ora play``'s own (play_scenes' Synthetic world, ``episode_mode:
 "play"``; ``play_session``), and the operator sends one instruction, then
 quits. A loopback Anthropic server holds the first model request while a
 script -- the Python client and the ``ora-robot`` shim the run installs --
-loops over read-only and world-changing tools, as a script inside the agent's
-bash call would while the turn waits. The model then calls a world-changing
-tool itself (refused: the world changed under its turn) and reports. Every
-script call is in the agent trace with its origin, each action has its receipt
-and fresh observation, the Supervisor counted both as decisions of the
-instruction and the evaluation is valid. A free-play surface has no lifecycle
-tool.
+loops over read-only and world-changing tools, as an operator's own script
+would while the instruction runs. The model then calls a world-changing tool
+itself (refused: the world changed under its turn) and reports. Every script
+call is in the agent trace with its origin, each action has its receipt and
+fresh observation, the Supervisor counted both as decisions of the instruction
+and the evaluation is valid. A free-play surface has no lifecycle tool.
 
-A second session runs the script from the agent's own shell: Pi's agent,
-against a scripted Chat Completions model, runs one ``bash`` command (an
-``ora-robot`` loop and a Python script on ``ora.robot_client``), then moves the
-robot itself (refused) and reports; every script call lands inside that bash
-call with its origin, and the session evaluates valid and seals. A benchmark
-run opens no socket.
+Free play declares the ORA robot tools only -- Pi's built-in coding tools,
+codemode and any user extension's tools are not offered -- while the run's
+robot socket stays reachable to the operator's scripts. A benchmark run opens
+no socket.
 """
 
 from __future__ import annotations
@@ -34,7 +31,6 @@ from typing import Any, Callable, Iterator
 import pytest
 
 from tests.support.agent_core import episodes, play_session
-from tests.support.agent_core.fake_model_server import latest_instruction, tool_named
 
 pytestmark = pytest.mark.usefixtures("pi_core")
 
@@ -43,6 +39,9 @@ FINISH = {"outcome": "failure", "reason": "robot socket probe", "attempts": ["sc
 LEVEL = [0, 0, 0, 1]
 #: The model's own world-changing call (refused once a script has moved the world).
 MOVE = {"arm": "left", "pose": {"position_m": [0, 0, 1.02], "orientation_xyzw": LEVEL}}
+#: ``robot_runtime_v2``'s five tools as the provider wire names them.
+ROBOT_TOOLS = {"observation_dump_state", "vision_inspect", "geometry_query", "robot_read_manual",
+               "robot_submit_action"}
 
 
 def sse(event: dict[str, Any]) -> bytes:
@@ -198,6 +197,11 @@ def test_a_play_script_drives_the_robot_through_the_supervisor(tmp_path: Path, m
     events = [json.loads(line) for line in (root / "agent-events.jsonl").read_text().splitlines()]
     assert episodes.ran_core(root) == "pi"
     assert result["state"] == "completed" and result["termination"] == "operator_quit", result
+    # Robot-only free play: every model request declares exactly the ORA robot tools, under their wire names.
+    offered = [{tool["name"] for tool in
+                json.loads((root / event["artifact_ref"]["path"]).read_text()).get("tools") or []}
+               for event in events if event["type"] == "provider_request"]
+    assert offered and all(names == ROBOT_TOOLS for names in offered), offered
     evaluation = evaluate(root)
     assert evaluation["status"] == "valid", evaluation["reasons"]
     assert result["decisions"] == 2
@@ -269,190 +273,6 @@ def test_a_play_script_drives_the_robot_through_the_supervisor(tmp_path: Path, m
     assert not Path(seen["socket"]).exists()
     logged = [json.loads(line) for line in (root / "native" / "robot-socket.jsonl").read_text().splitlines()]
     assert {record["method"] for record in logged} == {"tools.list", "status", "observe", "tools.call"}
-
-
-# -- The agent's own shell -----------------------------------------------------------------
-# A free-play agent scripts the robot from its own bash tool: Pi's agent against a scripted
-# Chat Completions model runs one bash command, an ora-robot loop and a Python script on
-# ora.robot_client, then moves the robot itself (refused) and reports.
-
-INSTRUCTION = "script the left arm through two small steps"
-SHELL_SCRIPT = r"""set -e
-ora-robot tools > tools.txt
-for x in 0.02 0.04; do
-  ora-robot call observation.dump_state > /dev/null
-  ora-robot call robot_submit_action --json "{\"arm\": \"left\", \"pose\": {\"position_m\": [$x, 0, 1.02], \"orientation_xyzw\": [0, 0, 0, 1]}}" > "move-$x.json"
-done
-cat > drive.py <<'PY'
-from ora.robot_client import Robot
-
-robot = Robot()
-print("turn active:", robot.status()["turn_active"])
-print("observation step:", robot.observe(save="view.png")["observation_step"])
-print("finish_episode:", robot.call("finish_episode")["error"]["code"])
-PY
-python3 drive.py
-"""
-
-
-def sse_reply(call: int, request: dict[str, Any], text: str, name: str | None, arguments: dict[str, Any]) -> bytes:
-    """One streamed Chat Completions reply (Pi's providers stream)."""
-
-    deltas: list[tuple[dict[str, Any], str | None]] = [({"role": "assistant", "content": text}, None)]
-    if name is not None:
-        deltas.append(({"tool_calls": [{"index": 0, "id": f"call-{call}", "type": "function",
-                                        "function": {"name": name, "arguments": json.dumps(arguments)}}]}, None))
-    deltas.append(({}, "tool_calls" if name else "stop"))
-    chunks = []
-    for delta, reason in deltas:
-        chunk = {"id": f"fake-{call}", "object": "chat.completion.chunk", "model": request.get("model"),
-                 "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
-        if reason is not None:
-            chunk["usage"] = {"prompt_tokens": 1500 + 200 * call, "completion_tokens": 40,
-                              "total_tokens": 1540 + 200 * call}
-        chunks.append(f"data: {json.dumps(chunk)}\n\n".encode())
-    return b"".join(chunks) + b"data: [DONE]\n\n"
-
-
-def play_model_reply(request: dict[str, Any]) -> tuple[str, str | None, dict[str, Any]]:
-    """For the latest instruction: the bash script, then a direct move (refused), then the report."""
-
-    if not request.get("tools"):
-        return "Summary: the agent scripted the left arm.", None, {}
-    instruction, moves, other = latest_instruction(request)
-    if instruction is None:
-        return "No instruction yet.", None, {}
-    if other == 0:
-        return "Scripting the steps in the shell.", "bash", {"command": SHELL_SCRIPT}
-    if moves == 0:
-        return "One more step myself.", tool_named(request, "robot.submit_action"), {
-            "arm": "left", "pose": {"position_m": [0.06, 0, 1.02], "orientation_xyzw": [0, 0, 0, 1]}}
-    return f"Done with \"{instruction}\": the script moved the left arm twice.", None, {}
-
-
-@pytest.fixture
-def play_model() -> Iterator[dict[str, Any]]:
-    state: dict[str, Any] = {"calls": 0}
-    lock = threading.Lock()
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args: Any) -> None:
-            return
-
-        def do_POST(self) -> None:  # noqa: N802
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            with lock:
-                state["calls"] += 1
-                call = state["calls"]
-            payload = sse_reply(call, request, *play_model_reply(request))
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    state["base_url"] = f"http://127.0.0.1:{httpd.server_address[1]}/v1"
-    try:
-        yield state
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-        thread.join(timeout=5)
-
-
-def _instruct(root: Path) -> None:
-    play_session.wait(lambda: play_session.phase(root) == "awaiting_instruction", "the scene", timeout=120.0)
-    play_session.send(root, "i1", "instruction", INSTRUCTION)
-    play_session.wait(lambda: play_session.count(root, "play_instruction_finished") == 1, "the report", timeout=120.0)
-    play_session.send(root, "q1", "quit", "/quit")
-
-
-def _scripted(event: dict[str, Any]) -> bool:
-    payload = event.get("payload")
-    return isinstance(payload, dict) and (payload.get("origin") or {}).get("kind") == "script"
-
-
-def test_a_play_agent_scripts_the_robot_from_its_shell_through_the_supervisor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, play_model: dict[str, Any],
-) -> None:
-    from ora.orchestrator import paths
-    from ora.orchestrator.evaluation.evaluate import evaluate, seal
-    from ora.orchestrator.spec.quickstart import environment_policy
-
-    monkeypatch.setattr(paths, "STATE_ROOT", tmp_path / "state")
-    (tmp_path / "pi-agent").mkdir()
-    root = tmp_path / "play-run"
-    with episodes.environment(PI_CODING_AGENT_DIR=str(tmp_path / "pi-agent"), PI_OFFLINE="1",
-                              ORA_CONFIG_HOME=str(tmp_path / "ora-config"), ORA_AGENT_CORE="pi",
-                              ORA_PROVIDER="openai_compatible", ORA_MODEL="fake-play",
-                              ORA_BASE_URL=play_model["base_url"], ORA_API_KEY="fake-key", ORA_SUPPORTS_IMAGES="1"):
-        result, failures = play_session.run_play(root, play_session.play_plan(environment_policy()), _instruct)
-    assert not failures, failures
-    assert result["state"] == "completed" and result["termination"] == "operator_quit", result
-    (instruction,) = result["play"]["instructions"]
-    assert instruction["ended"] == "reported" and instruction["decisions"] == 2, instruction
-
-    # What the agent's shell saw.
-    workspace = root / "sandbox" / "workspace"
-    listed = {line.split()[0]: line.split()[1] for line in (workspace / "tools.txt").read_text().splitlines()}
-    assert listed["robot.submit_action"] == "mutation" and listed["observation.dump_state"] == "read_only"
-    moves = [json.loads((workspace / f"move-{x}.json").read_text()) for x in ("0.02", "0.04")]
-    for move in moves:
-        assert move["ok"] and move["tool"] == "robot.submit_action" and move["effect"] == "mutation", move
-        assert move["action"]["action_id"] in json.dumps(move["receipt"])  # the receipt's shape is the surface's
-        assert move["observation"]["observation_step"] == move["observation_step"] + 1
-    assert moves[1]["observation_step"] == moves[0]["observation_step"] + 1
-    assert (workspace / "view.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    agent = [json.loads(line) for line in (root / "agent-events.jsonl").read_text().splitlines()]
-    (shell,) = [event for event in agent if event["type"] == "tool_result" and event["payload"].get("name") == "bash"]
-    output = (root / shell["artifact_ref"]["path"]).read_text()
-    assert "turn active: True" in output and "finish_episode: unknown_tool" in output, output
-    assert f"observation step: {moves[1]['observation_step'] + 1}" in output, output
-
-    # The agent trace: every script call with its origin, its actions and their receipts.
-    proposals = [event for event in agent if event["type"] == "tool_call_proposed" and _scripted(event)]
-    assert [event["payload"]["name"] for event in proposals] == [
-        "observation.dump_state", "robot.submit_action", "observation.dump_state", "robot.submit_action",
-        "finish_episode"]
-    assert all(event["model_call_id"] == event["tool_call_id"] and event["tool_call_id"].startswith("script-call-")
-               for event in proposals)
-    results = {event["tool_call_id"]: event for event in agent if event["type"] == "tool_result" and _scripted(event)}
-    assert [results[event["tool_call_id"]]["payload"]["ok"] for event in proposals] == [True, True, True, True, False]
-    shell_origin = proposals[1]["payload"]["origin"]
-    assert shell_origin["client"] == "ora-robot"
-    assert shell_origin["command"].startswith("ora-robot call robot_submit_action")
-    assert "ora-robot call" in shell_origin["parent_command"], shell_origin  # the agent's bash command
-    script_origin = proposals[-1]["payload"]["origin"]
-    assert script_origin["client"] == "python" and script_origin["script"] == str(workspace / "drive.py")
-    actions = [event for event in agent if event["type"] == "action_proposed" and _scripted(event)]
-    assert len(actions) == 2
-    for action in actions:
-        after = agent[agent.index(action):]
-        receipt = next(event for event in after if event["type"] == "environment_receipt")
-        fresh = next(event for event in after if event["type"] == "fresh_observation_published")
-        assert receipt["causal_parent_id"] == action["event_id"]
-        assert receipt["payload"]["action_id"] == action["payload"]["action_id"]
-        assert fresh["observation_step"] == action["observation_step"] + 1
-    assert all(agent.index(proposal) < agent.index(shell) for proposal in proposals), "inside the bash call"
-
-    # The model's own world-changing call after the script's actions, refused.
-    (direct,) = [event for event in agent if event["type"] == "tool_call_proposed" and not _scripted(event)
-                 and event["payload"]["name"] == "robot.submit_action"]
-    (refused,) = [event for event in agent if event["type"] == "tool_result"
-                  and event["tool_call_id"] == direct["tool_call_id"]]
-    assert json.loads((root / refused["artifact_ref"]["path"]).read_text())["error"]["code"] == "world_changed_by_script"
-
-    # The Supervisor: two script decisions, each executed and observed once.
-    kinds = [event["type"] for event in play_session.events(root)]
-    assert kinds.count("script_action") == kinds.count("action_submitted") == kinds.count("motion_receipt") == 2
-    pointer = json.loads((root / "native" / "robot-socket.json").read_text())
-    assert not Path(pointer["socket"]).exists(), "the socket closes with the session"
-    evaluation = evaluate(root)
-    assert evaluation["status"] == "valid", evaluation["reasons"]
-    assert seal(root)
 
 
 def test_a_benchmark_run_opens_no_robot_socket(tmp_path: Path, model: dict[str, Any]) -> None:

@@ -12,8 +12,10 @@ Supervisor enforces, what it never sees, and what ORA does not protect.
   refuses each proposal.
 - check_task returns only the official true or false; finish_episode ends the
   episode. A claimed success is refused unless check_task reads true.
-- In free play the agent is Pi: read, write, edit, bash, codemode and
-  ora-robot in the run's workspace, and no lifecycle tools.
+- In free play the model gets the robot tools only (no read/write/edit/bash,
+  codemode or ora-robot, and no lifecycle tools). `--code-mode` is ORA's
+  explicit sandboxed code mode: ORA's read, write, edit and bash and the
+  robot library; a real cell always stays robot-only and refuses it.
 
 ## What the Supervisor enforces
 
@@ -36,10 +38,14 @@ source, expert code or demonstrations, and the success predicate or checker.
 
 ## What ORA does not protect
 
-- Free play runs as you: Pi's bash and file tools and your ! lines can read
-  any file you can, including the key store /login writes. ORA removes
-  credential-like variables before Pi starts but adds no sandbox; codemode is
-  the sandboxed way to script. Your Pi extensions and skills load too.
+- Free play's agent process runs as you: your ! lines and Pi extension code
+  can read any file you can, including the key store /login writes. ORA
+  removes credential-like variables before Pi starts but adds no sandbox
+  around the agent process; the model has no shell or file tool by default,
+  and `--code-mode` runs its programs in ORA's sandbox. Your Pi extensions and
+  skills still load (extension tools other than the robot tools are not
+  declared, and Pi omits its skills list without a read or bash tool); they
+  are not isolated.
 - Keys live in environment variables or the user store (~/.config/ora,
   mode 0600). A plan records the profile and endpoint, never the key. Sealing
   refuses files named like credentials but does not scan file contents.
@@ -55,7 +61,7 @@ source, expert code or demonstrations, and the success predicate or checker.
 ## Before you share a run
 
 Read its provider requests and responses (prompt, tool output, images), free
-play's shell commands and `native/robot-socket.jsonl`, the endpoint and host
+play's operator shell commands and code-mode program output, the endpoint and host
 names in `plan.json`, and any session export; search the run for your key
 prefixes. Share a sealed run as it is, or say that a redacted copy is no
 longer the sealed evidence. Report a credential exposure, Supervisor bypass

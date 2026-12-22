@@ -250,7 +250,9 @@ options:
   --no-perception       YAM: run yam_direct_v1, which has no SAM3 or Contact-GraspNet tools, instead
                         of the default yam_perception_v1 and its --service-report
   --scripted-moves      YAM: the model runs a pick and place it can already plan as one checked
-                        codemode script instead of a turn per move (off by default)
+                        codemode script instead of a turn per move (needs Pi's codemode: unavailable
+                        in the default robot-only free play and with --code-mode until adapted; off
+                        by default)
   --reach-query         YAM: an unreachable target's refusal names the nearest position that solves
                         at its height, and the model is told to read it rather than search a grid
                         (off by default)
@@ -264,9 +266,9 @@ options:
   --motion-planner      YAM: ORA's shared cuRobo V2 planner (CUROBO_V2_PYTHON, CUROBO_V2_ROOT) plans
                         the arm paths in the public-depth world, a free-space move collision-free,
                         instead of the station's own IK lines (off by default)
-  --code-mode           the agent works in ORA's code mode (bash and the robot library in ORA's
-                        sandbox, the environment baseline's policy.code_mode) instead of Pi's own
-                        tools and codemode
+  --code-mode           the agent works in ORA's code mode (ORA's read, write, edit and bash and the
+                        robot library in ORA's sandbox, the environment baseline's policy.code_mode)
+                        instead of the default robot-only tool set; refused on a real cell
   --latency-profile {sim_benchmark,realtime}
                         what the run keeps on its control path (docs/reference/latency-profile.md):
                         realtime turns execution capture and preview pictures off (default: realtime

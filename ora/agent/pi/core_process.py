@@ -31,7 +31,7 @@ from ora.agent.providers.user_store import credentials_path
 
 ROOT = Path(__file__).resolve().parents[3]
 PI_CORE_ENTRY = ROOT / "ora-pi/src/main.ts"
-#: Credential-shaped environment variable names; a free-play agent's shell never sees them.
+#: Credential-shaped environment variable names; the free-play agent process and any operator shell never see them.
 CREDENTIAL_VARIABLE = re.compile(r"(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH)",
                                  re.IGNORECASE)
 
@@ -85,8 +85,9 @@ class PiCoreProcess:
         if os.environ.get("ORA_PI_NO_PERMISSION") == "1":
             self.permission = []
         if self.play is not None:
-            # Free play runs Pi as the user runs it (their Pi config, the agent's shell with
-            # their privileges), from the run's workspace, with every credential variable removed.
+            # Free play runs Pi as the user runs it (their Pi config, the agent with their privileges;
+            # the model has no shell tool by default, and the operator's `!` shell runs on the host),
+            # from the run's workspace, with every credential variable removed.
             self.permission = []
             env = play_environment(os.environ)
         else:

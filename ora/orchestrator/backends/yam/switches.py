@@ -32,7 +32,8 @@ class StationSwitch:
 SCRIPTED_MOVES = StationSwitch(
     "scripted_moves", "--scripted-moves",
     "YAM: the model runs a pick and place it can already plan as one checked codemode script instead of a turn "
-    "per move (off by default)",
+    "per move (needs Pi's codemode: unavailable in the default robot-only free play and with --code-mode until "
+    "adapted; off by default)",
     layer="ora/policy/environments/yam/play-scripted-moves-v1.md", surface=PERCEPTION_SURFACE)
 REACH_QUERY = StationSwitch(
     "reach_query", "--reach-query",

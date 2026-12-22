@@ -114,13 +114,14 @@ def expand_native_defaults(spec: Mapping[str, Any], *, root: Path) -> dict[str, 
     # A free-play session (``ora play``) has no task to check or finish: its allowlist
     # is the complete ordered list without the task's checker and lifecycle tools.
     play = "play" in result
-    # ``play.code_mode`` (``ora play --code-mode``): free play in the baseline's code mode, in place of Pi's own tools.
+    # ``play.code_mode`` (``ora play --code-mode``): free play in the baseline's code mode, in place of the
+    # default robot-only tool set.
     play_code_mode = play and isinstance(result.get("play"), Mapping) and result["play"].get("code_mode") is True
     # A baseline may make code mode its default (``code_mode``: ``robodojo_toolkit_v7``, 2026-11-05). A RunSpec that
-    # names policy.code_mode keeps its own, null included: null is tool calls, the opt-out. Free play has Pi's own
-    # codemode unless it asks for code mode (``play.code_mode``), and a context pack composes with tool calls, so
-    # neither gets it otherwise. The catalog alone decides, never what the host has installed: the sandbox is
-    # preflight's to check (``code_mode_sandbox``).
+    # names policy.code_mode keeps its own, null included: null is tool calls, the opt-out. Free play is robot-only
+    # by default and asks for code mode explicitly (``play.code_mode``), and a context pack composes with tool
+    # calls, so neither gets it otherwise. The catalog alone decides, never what the host has installed: the
+    # sandbox is preflight's to check (``code_mode_sandbox``).
     if (catalog.get("code_mode") is not None and "code_mode" not in policy and (not play or play_code_mode)
             and "context_pack" not in policy and runtime.get("kind") in catalog["instances"]):
         policy["code_mode"] = copy.deepcopy(catalog["code_mode"])
@@ -192,7 +193,7 @@ def expand_native_defaults(spec: Mapping[str, Any], *, root: Path) -> dict[str, 
     if play and "context_pack" in policy:
         raise ValueError("free play does not take policy.context_pack")
     if play and policy.get("code_mode") and not play_code_mode:
-        raise ValueError("free play has Pi's own codemode; it takes code mode only through play.code_mode "
+        raise ValueError("free play is robot-only by default; it takes code mode only through play.code_mode "
                          "(ora play --code-mode)")
     # The zero_shot_no_check diagnostic tier is the baseline without the task checker.
     no_check = result.get("result_tier") == "zero_shot_no_check" and not play

@@ -1,6 +1,6 @@
-// The run's robot socket (ora.robot-socket.v1, ora/agent/pi/robot_socket.py), as a codemode
-// script's robot calls reach it: the same path `ora-robot` takes from the agent's shell, so the
-// Supervisor admits and runs each call in the turn and returns its receipt and new observation.
+// The run's robot socket (ora.robot-socket.v1, ora/agent/pi/robot_socket.py), as a script's robot
+// calls reach it: the same path `ora-robot` and external scripts take, so the Supervisor admits and
+// runs each call in the turn and returns its receipt and new observation.
 
 import { createConnection } from "node:net";
 

@@ -16,7 +16,7 @@ everything else is here.
 | `orchestrator/` | RunSpec to RunPlan, preflight, leases, launch, the Supervisor's episode loop, evaluation, sealing and reports; host-side backend code under `backends/<kind>/` | [orchestrator](orchestrator/README.md) |
 | `app/` | The `ora` command: one parser, one command table, the terminal and web front ends | [app](app/README.md) |
 | `policy/` | Data, not code: prompt layers, ToolSurfaces, embodiment and environment assets, the default baseline; every file pinned by `policy.lock` | [policy](policy/README.md) |
-| `robot_client/` | The standard-library robot client (`ora-robot`) that a free-play agent's own scripts call | [robot_client](robot_client/README.md) |
+| `robot_client/` | The standard-library robot client (`ora-robot`) for a free-play run's robot socket (your `!` shell and external scripts) | [robot_client](robot_client/README.md) |
 | `version.py` | The version `ora --version` and the transcript headers print | |
 
 ## What belongs here, and what does not

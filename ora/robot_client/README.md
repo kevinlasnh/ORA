@@ -2,9 +2,14 @@
 
 ## Responsibility
 
-The robot of a free-play run (`ora play`), for the agent's own scripts and
-shell. Inside such a run the agent's environment carries `ORA_ROBOT_SOCKET`,
-an `ora-robot` command on `PATH` and this package on `PYTHONPATH`; each call
+The robot of a free-play run (`ora play`), for scripts run outside the model:
+the operator's `!` shell and external scripts. Free play is robot-only by
+default, so the model itself has no shell, codemode or `ora-robot` call. The
+agent process's environment still carries `ORA_ROBOT_SOCKET`, an `ora-robot`
+command on `PATH` and this package on `PYTHONPATH`, for your `!` shell and
+external scripts. With
+`--code-mode` the model's programs reach the robot through ORA's `robot`
+library in ORA's sandbox instead, and this client is not installed. Each call
 goes over the run's robot socket (`ora.robot-socket.v1`) to the Supervisor,
 which admits it, executes a world-changing call alone and returns its receipt
 with the new observation, or says why it refused. Every call is recorded in
@@ -32,7 +37,7 @@ shim that runs `python3 -S -m ora.robot_client`.
 
 ## Entry points
 
-- `from ora.robot_client import Robot` in a free-play script.
+- `from ora.robot_client import Robot` in an external or operator script for a free-play run.
 - `ora-robot` (`ora.robot_client.cli:main`; the console script and the copied
   shim) and `python -m ora.robot_client`.
 

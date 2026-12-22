@@ -46,8 +46,9 @@
 -   **Free play, remote and web**
 
     `ora play` gives the robot your instructions one at a time in a scene with
-    no task, and the agent can script it through the supervisor. `ora-remote`
-    and `ora web` bring a run on a GPU server to your terminal and browser.
+    no task; the agent acts through the robot tools under the supervisor, and
+    `--code-mode` lets it script the robot in ORA's sandbox. `ora-remote` and
+    `ora web` bring a run on a GPU server to your terminal and browser.
 
     [Free play →](usage/play.md) · [Remote GPU server →](usage/remote.md) · [Web view →](usage/remote.md#web-view)
 
@@ -97,13 +98,13 @@ See [run and inspect](usage/runs.md),
 ./scripts/ora replay RUN_ID               # a finished run on the same page at 16x (--export out.mp4: a video)
 ```
 
-In [free play](usage/play.md) the agent is Pi as a coding agent with the robot
-as its device: besides the robot tools it can script the robot in Pi's
-sandboxed codemode or with the `ora-robot` command, and the supervisor still
-executes every action. On a GPU server without a display, `ora-remote` runs
-the command over SSH and shows the terminal UI on your computer and the
-cameras, or ORA's [web page](usage/remote.md#web-view), in your browser
-([remote GPU server](usage/remote.md)).
+In [free play](usage/play.md) the agent is Pi itself with the robot as its
+device: the model gets ORA's robot tools only by default (no Pi coding tools,
+codemode or `ora-robot`), while `--code-mode` gives it ORA's sandboxed `read`,
+`write`, `edit` and `bash` and the robot library; the supervisor still executes
+every action. On a GPU server without a display, `ora-remote` runs the command
+over SSH and shows the terminal UI on your computer and the cameras, or ORA's
+[web page](usage/remote.md#web-view), in your browser ([remote GPU server](usage/remote.md)).
 
 ## Choose an environment
 

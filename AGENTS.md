@@ -34,8 +34,8 @@ states the import rules and the files that may not move.
   `ora-pi/web/` is ORA's web page for a live run (`ora web`) and its server.
 - `ora/contracts/`: the versioned action envelope shared by agent
   and environment.
-- `ora/robot_client/`: the standard-library robot client (`ora-robot`) a
-  free-play agent's own scripts call through the Supervisor.
+- `ora/robot_client/`: the standard-library robot client (`ora-robot`) that a
+  free-play run's operator shell and external scripts call through the Supervisor.
 - `ora/environment/`: transport-neutral sessions, Synthetic, host-safe
   benchmark and controller contracts, and the isolated RoboTwin,
   LIBERO/LIBERO-Pro, RoboDojo, RoboCasa365 and RoboLab backends

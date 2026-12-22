@@ -47,7 +47,8 @@ def test_a_credential_named_file_the_harness_named_is_refused(tmp_path: Path, re
 
 @pytest.mark.parametrize(("policy", "play"), [({}, False), ({"code_mode": {"contract": "c"}}, True)])
 def test_the_workspace_keeps_the_rule_outside_sandboxed_code_mode(tmp_path: Path, policy: dict, play: bool) -> None:
-    """Without code mode the model writes nothing there; in free play Pi's own shell runs on the host."""
+    """Without code mode the model writes nothing there; in free play the operator's ``!`` shell and external
+    scripts run on the host."""
 
     root = _run(tmp_path / "run", "native/code-workspace/spots_auth.json", policy=policy, play=play)
     with pytest.raises(EvaluationError, match="credential-like artifact cannot be sealed"):

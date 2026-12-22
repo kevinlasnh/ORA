@@ -54,14 +54,6 @@ def _toolkit() -> dict[str, Any]:
 TOOLKIT = _toolkit()
 
 
-def _receipts(root: Path) -> int:
-    path = root / "agent-events.jsonl"
-    try:
-        return sum('"environment_receipt"' in line for line in path.read_text().splitlines())
-    except OSError:
-        return 0
-
-
 def _operator(root: Path) -> None:
     def finished(count: int, what: str) -> None:
         wait(lambda: play_session.count(root, "play_instruction_finished") == count, what)
@@ -69,11 +61,12 @@ def _operator(root: Path) -> None:
     wait(lambda: play_session.phase(root) == "awaiting_instruction", "the first scene")
     play_session.send(root, "p1", "instruction", "move the left arm with a program")
     finished(1, "the program's report")
-    before = _receipts(root)
     play_session.send(root, "p2", "instruction", "run a slow program on the left arm")
-    # Its gripper closed: the program now waits a minute, until the operator's Esc.
-    wait(lambda: play_session.count(root, "play_instruction_started") == 2 and _receipts(root) > before,
-         "the slow program's action")
+    # Its gripper closed and it printed "waiting": the program now sleeps a minute, until the operator's Esc.
+    # Waiting for the marker it wrote after that line keeps the stop from racing the program's output.
+    waiting = root / "native" / "code-workspace" / "waiting"
+    wait(lambda: play_session.count(root, "play_instruction_started") == 2 and waiting.is_file(),
+         "the slow program's wait")
     play_session.send(root, "s1", "stop_instruction", "Esc")
     finished(2, "the stop")
     play_session.send(root, "q1", "quit", "/quit")
