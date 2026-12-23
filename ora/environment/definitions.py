@@ -296,7 +296,7 @@ class EnvironmentDefinition:
             action_modes = (*action_modes, "wait")
         if codec == "motion_action_v3" and self.environment_id in MOBILE_BASE_ENVIRONMENTS:
             action_modes = (*action_modes, "move_base")
-        descriptor_v2 = codec in SPARSE_MOTION_QUALIFIED_ENVIRONMENTS
+        descriptor_v2 = codec in SPARSE_MOTION_QUALIFIED_ENVIRONMENTS or self.environment_id == "humanoid_table"
         if codec in SPARSE_MOTION_QUALIFIED_ENVIRONMENTS and self.environment_id not in (
             SPARSE_MOTION_QUALIFIED_ENVIRONMENTS[codec]
         ):
@@ -369,6 +369,17 @@ class EnvironmentDefinition:
                         },
                     }
                     if self.environment_id == "yam"
+                    else {
+                        "left": {
+                            "controlled_point": "left_tcp",
+                            "planner_route": "left",
+                        },
+                        "right": {
+                            "controlled_point": "right_tcp",
+                            "planner_route": "right",
+                        },
+                    }
+                    if self.environment_id == "humanoid_table"
                     # LIBERO drives one right Panda arm at the RoboSuite
                     # grip site; the v2 descriptor states that honestly
                     # instead of inheriting the dual-arm shape.
@@ -400,6 +411,12 @@ class EnvironmentDefinition:
                     "synchronous_pose_execution": True,
                 },)
                 if descriptor_v2 and self.environment_id == "yam"
+                else ({
+                    "group_id": "fixed_humanoid_dual_arm",
+                    "members": ["left", "right"],
+                    "synchronous_pose_execution": True,
+                },)
+                if descriptor_v2 and self.environment_id == "humanoid_table"
                 else ()
             ),
             camera_roles=(
@@ -415,6 +432,8 @@ class EnvironmentDefinition:
                     "over_shoulder_left": "fixed_third_person_workspace",
                     "left_wrist": "left_wrist",
                     "right_wrist": "right_wrist",
+                    "left_wrist_cam": "left_wrist",
+                    "right_wrist_cam": "right_wrist",
                     # The YAM station's fixed overhead and front cameras and its two wrists.
                     "overhead": "fixed_overhead",
                     "front": "fixed_front",
@@ -500,6 +519,18 @@ def _yam(runtime: Mapping[str, Any], action_codec: str | None) -> dict[str, Any]
     return public_context()
 
 
+def _humanoid_table(runtime: Mapping[str, Any], action_codec: str | None) -> dict[str, Any]:
+    """Public descriptor of the fixed 0901 dual arm MuJoCo scene."""
+
+    return {
+        "environment_id": "humanoid_table",
+        "embodiment_id": "fixed_humanoid_0901_piper",
+        "robot_models": ["fixed_humanoid_0901_piper"],
+        "controller": action_codec or "target_state_v4",
+        "public_cameras": _cameras(runtime, "head_camera"),
+    }
+
+
 def _robocasa(runtime: Mapping[str, Any], action_codec: str | None) -> dict[str, Any]:
     from .benchmarks.robocasa import public_context
 
@@ -514,6 +545,7 @@ _DEFAULT_PUBLIC_CONTEXT = {
     "robocasa": _robocasa,
     "robolab": _robolab,
     "yam": _yam,
+    "humanoid_table": _humanoid_table,
 }
 
 
@@ -529,6 +561,14 @@ _DEFINITIONS = {
         capabilities={"rgb": True, "depth": True, "official_verdict": False, "isolated_worker": True},
         preflight_id="yam_v1",
         worker_loader="ora.environment.backends.yam.session:YamSession",
+    ),
+    "humanoid_table": EnvironmentDefinition(
+        environment_id="humanoid_table", version="v1", transports=("local_rpc",),
+        embodiments=("fixed_humanoid_0901_piper",), observation_schema="ora-observation.v1",
+        action_schemas=("runtime_action_v3", "target_state_v4"),
+        capabilities={"rgb": True, "depth": True, "official_verdict": False, "isolated_worker": True},
+        preflight_id="humanoid_table_v1",
+        worker_loader="ora.environment.humanoid_rpc:HumanoidRpcEnvironmentSession",
     ),
     "robolab": EnvironmentDefinition(
         environment_id="robolab", version="v1", transports=("local_rpc",),

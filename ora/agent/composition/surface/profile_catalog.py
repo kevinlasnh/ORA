@@ -41,6 +41,7 @@ PROFILE_CATALOG = {
     # orchestrator/spec/policy.py), and the Synthetic Native test surface
     # (native_atomic_causal_v1).
     "robot_runtime_v2": PROFILE_ROOT / "robot_runtime_v2" / "manifest.json",
+    "humanoid_table_v1": PROFILE_ROOT / "humanoid_table_v1" / "manifest.json",
     "native_atomic_causal_v1": (
         PROFILE_ROOT / "native_atomic_causal_v1" / "manifest.json"
     ),

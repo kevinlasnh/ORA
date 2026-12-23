@@ -65,7 +65,7 @@ EXPERIMENT = "ora-play"
 #: What the policy reads as its task: the session's framing (the operator's instructions follow).
 PLAY_TASK = ("Free play in this scene: carry out the operator's instructions, one at a time; "
              "the operator may also talk to you while you work.")
-ENVIRONMENTS = ("synthetic", "libero", "robotwin", "robodojo", "yam")
+ENVIRONMENTS = ("synthetic", "libero", "robotwin", "robodojo", "yam", "humanoid_table")
 #: Each instruction, and the whole session (the plan's budgets).
 INSTRUCTION_BUDGETS = {"max_robot_decisions": 24, "max_model_calls": 80, "wall_time_s": 1200}
 SESSION_BUDGETS = {"max_robot_decisions": 400, "max_model_calls": 1600, "wall_time_s": 14400}

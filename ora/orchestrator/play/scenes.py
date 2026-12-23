@@ -52,7 +52,7 @@ EXPERIMENT = "ora-play"
 EPISODE_MODE = "play"
 #: The play block ``spec/play.py`` resolves; ``build_play_spec`` fills its ``scene``.
 PLAY_SESSION_SCHEMA = "ora.play-session.v1"
-ENVIRONMENTS = ("synthetic", "libero", "robotwin", "robodojo", "yam")
+ENVIRONMENTS = ("synthetic", "libero", "robotwin", "robodojo", "yam", "humanoid_table")
 #: Why an environment offers no play scene (every environment offers one now).
 UNAVAILABLE: dict[str, str] = {}
 #: Where the play-scene audits of ORA's own scene sets live, under the outputs root's ``ora-play``.

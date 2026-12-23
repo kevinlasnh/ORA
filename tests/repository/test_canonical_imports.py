@@ -115,7 +115,7 @@ def test_post_dispatch_fault_is_unknown_and_never_replayed() -> None:
 def test_environment_registry_is_explicit_and_descriptor_rejects_drift() -> None:
     definitions = environment_definitions()
     assert [item.environment_id for item in definitions] == [
-        "libero_pro", "robocasa", "robodojo", "robolab", "robotwin", "synthetic", "yam",
+        "humanoid_table", "libero_pro", "robocasa", "robodojo", "robolab", "robotwin", "synthetic", "yam",
     ]
     descriptor = resolve_runtime_descriptor({
         "kind": "libero_pro",

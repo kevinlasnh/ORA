@@ -1,0 +1,22 @@
+{
+  "schema": "ora.environment-prompt-profile.v1",
+  "profile_id": "humanoid_table_public_v1",
+  "default": true,
+  "match": {
+    "environment_id": "humanoid_table",
+    "embodiment_id": "fixed_humanoid_0901_piper",
+    "robot_models": [
+      "fixed_humanoid_0901_piper"
+    ],
+    "controller": "target_state_v4",
+    "public_cameras": [
+      "head_camera",
+      "left_wrist_cam",
+      "right_wrist_cam"
+    ]
+  },
+  "sources": {
+    "environment_policy": "ora/policy/environments/humanoid-table/boundary-v1.md",
+    "embodiment_policy": "ora/policy/embodiments/fixed-humanoid-0901-piper/manual-v1.md"
+  }
+}

@@ -155,10 +155,16 @@ def run_episode(
 
     # A free-play plan (``ora play``) runs the operator's instructions in turn (play.py).
     if "play" in plan and environment_session_factory is build_environment_session:
-        # A RoboDojo play scene runs on its own worker backend; other plans pass through unchanged.
-        from ora.environment.robodojo_play_factory import build_play_environment_session
-
-        environment_session_factory = build_play_environment_session
+        # A backend may own a free-play worker outside ORA's pinned generic
+        # factory. The existing RoboDojo path remains the fallback.
+        from ora.orchestrator.backends.registry import find
+        selected = find(plan.get("runtime", {}).get("kind"))
+        custom_factory = getattr(selected, "environment_session_factory", None)
+        if callable(custom_factory):
+            environment_session_factory = custom_factory
+        else:
+            from ora.environment.robodojo_play_factory import build_play_environment_session
+            environment_session_factory = build_play_environment_session
     episode = (PlayLoop if "play" in plan else EpisodeLoop)(
         run_root=run_root, plan=plan, run_id=run_id, live_port=live_port,
     )

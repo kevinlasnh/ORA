@@ -1,0 +1,23 @@
+{
+  "schema": "ora.toolkit-tool.v1",
+  "name": "robot.read_manual",
+  "description": "Use when: resolve uncertainty about the robot geometry, frames, gripper or cameras. Effect: read-only. Returns: one named manual section and its source identity. Does not: measure current state or establish physical contact. On error: choose an exact section name from the advertised manual directory.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "section": {"type": "string", "description": "Exact section name from the current robot manual directory."}
+    },
+    "required": ["section"],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "section": {"type": "string"},
+      "content": {"type": "string"},
+      "manual_sha256": {"type": "string"}
+    },
+    "required": ["section", "content", "manual_sha256"],
+    "additionalProperties": false
+  }
+}

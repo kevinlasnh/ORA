@@ -39,6 +39,7 @@ BACKENDS = {
     "robocasa": "ora.orchestrator.backends.robocasa.backend:BACKEND",
     "robolab": "ora.orchestrator.backends.robolab.backend:BACKEND",
     "yam": "ora.orchestrator.backends.yam.backend:BACKEND",
+    "humanoid_table": "ora.orchestrator.backends.humanoid:BACKEND",
 }
 #: Other names of a kind: ``libero`` is LIBERO-Pro's name in ``ora run``, ``ora play`` and ``ora setup``.
 ALIASES = {"libero": "libero_pro"}
@@ -243,6 +244,10 @@ class OrchestratorBackend:
     seal_extras: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None
     #: Free-play scenes (play.scenes, play.binding).
     play: PlayBackend | None = None
+    #: Optional environment-session factory for a free-play backend whose worker
+    #: is owned outside ORA's pinned simulator factory. The coordinator uses it
+    #: only for a play plan and keeps the normal factory for every other backend.
+    environment_session_factory: Callable[..., Any] | None = None
     #: The play-scene audit module: ``KIND``, ``AUDIT_SCHEMA``, ``audit_root`` and
     #: ``play_scene_admission`` (play.scenes); its ``main(argv)`` audits scenes
     #: (``ora play audit --env KIND``, ora.app.play).

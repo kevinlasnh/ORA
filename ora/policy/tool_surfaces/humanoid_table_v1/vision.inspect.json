@@ -1,0 +1,30 @@
+{
+  "schema": "ora.toolkit-tool.v1",
+  "name": "vision.inspect",
+  "description": "Use when: inspect an RGB image or depth colour map from a current or saved camera observation. Effect: read-only. Returns: image, source and returned dimensions, crop bounds and artifact identities. Does not: establish an object position in 3D. On error: select an available camera and crop inside the source image; do not infer missing depth.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "camera": {"type": "string", "enum": ["head_camera", "left_wrist_cam", "right_wrist_cam"], "description": "Name of the public RGB camera."},
+      "modality": {"type": "string", "enum": ["rgb", "depth"], "description": "Image modality, rgb or depth; defaults to rgb."},
+      "crop": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Optional pixel bounds [x0,y0,x1,y1] in source coordinates."},
+      "resolution": {"type": "string", "enum": ["thumbnail", "full"], "description": "Optional output size; defaults to thumbnail."},
+      "step": {"type": ["integer", "null"], "minimum": 0, "description": "Saved observation step; null or omitted selects the latest."}
+    },
+    "required": ["camera"],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "camera": {"type": "string"},
+      "modality": {"type": "string", "enum": ["rgb", "depth"]},
+      "source_size": {"type": "array"},
+      "returned_size": {"type": "array"},
+      "source_roi_xyxy": {"type": "array"},
+      "image_sha256": {"type": "string"}
+    },
+    "required": ["camera", "modality", "source_size", "returned_size", "source_roi_xyxy", "image_sha256"],
+    "additionalProperties": true
+  }
+}

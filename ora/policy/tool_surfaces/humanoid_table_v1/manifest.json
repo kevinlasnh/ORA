@@ -1,0 +1,51 @@
+{
+  "schema": "ora.toolkit-surface.v1",
+  "profile_id": "humanoid_table_v1",
+  "revision": 1,
+  "runtime_id": "robot_runtime",
+  "provenance": {
+    "derived_from": "robot_runtime_v2",
+    "change": "three_native_rgbd_views"
+  },
+  "tools": [
+    "observation.dump_state",
+    "vision.inspect",
+    "robot.read_manual",
+    "robot.submit_action"
+  ],
+  "mutation_tools": [
+    "robot.submit_action"
+  ],
+  "lifecycle_tools": [],
+  "capabilities": [
+    "policy_state",
+    "rgbd",
+    "manual",
+    "target_state_v4",
+    "policy_tool_help_v1",
+    "toolkit_only_v1"
+  ],
+  "view_config": {
+    "schema": "ora.policy-view-config.v1",
+    "rgb_resolution": "native",
+    "derived_resolution": [256, 256],
+    "automatic_actual_views": [
+      "head_camera",
+      "left_wrist_cam",
+      "right_wrist_cam"
+    ],
+    "default_observe_views": [
+      "head_camera",
+      "left_wrist_cam",
+      "right_wrist_cam"
+    ],
+    "coordinate_convention": "opencv_top_left_xy",
+    "current_visual_delivery": "full_rgb_v1"
+  },
+  "tool_descriptions": {
+    "observation.dump_state": "observation.dump_state.json",
+    "vision.inspect": "vision.inspect.json",
+    "robot.read_manual": "robot.read_manual.json",
+    "robot.submit_action": "robot.submit_action.json"
+  }
+}

@@ -52,13 +52,13 @@ def _kinds(predicate) -> set[str]:
 
 
 def test_the_capabilities_are_the_kind_lists_the_core_used_to_name():
-    assert _kinds(lambda caps: caps.captures_execution) == set(registry.BACKENDS) - {"synthetic"}
-    assert _kinds(lambda caps: caps.persistent_session) == {"synthetic", "libero_pro", "robotwin", "robodojo"}
+    assert _kinds(lambda caps: caps.captures_execution) == set(registry.BACKENDS) - {"synthetic", "humanoid_table"}
+    assert _kinds(lambda caps: caps.persistent_session) == {"synthetic", "libero_pro", "robotwin", "robodojo", "humanoid_table"}
     assert _kinds(lambda caps: caps.boolean_verdict_required) == {"robotwin", "robodojo", "robocasa", "robolab"}
-    assert _kinds(lambda caps: caps.native_requires_images) == {"libero_pro", "robodojo", "robocasa", "robolab", "yam"}
+    assert _kinds(lambda caps: caps.native_requires_images) == {"libero_pro", "robodojo", "robocasa", "robolab", "yam", "humanoid_table"}
     assert _kinds(lambda caps: caps.signal_policies != {"lifecycle_only"}) == {"robotwin"}
     # The YAM station is a real cell played freely: no benchmark instance, no task specs.
-    assert _kinds(lambda caps: caps.baseline_instance) == set(registry.BACKENDS) - {"synthetic", "yam"}
+    assert _kinds(lambda caps: caps.baseline_instance) == set(registry.BACKENDS) - {"synthetic", "yam", "humanoid_table"}
     assert _kinds(lambda caps: caps.baseline_requires_seed_manifest) == {"robotwin"}
     assert _kinds(lambda caps: caps.physics_steps_per_native_action is not None) == {"robodojo"}
     assert _kinds(lambda caps: caps.kit_storage_reason is not None) == {"robodojo", "robolab"}
@@ -118,10 +118,11 @@ def test_doctor_and_setup_read_what_each_simulator_backend_declares():
     for name in ("libero", "robotwin", "robodojo"):
         components = registry.backend(name).gpu_setup
         assert components and set(components) <= set(gpu_recipes.COMPONENTS)
-    assert all(item.spec_tools for item in registry.backends() if item.kind not in {"synthetic", "yam"})
+    assert all(item.spec_tools for item in registry.backends() if item.kind not in {"synthetic", "yam", "humanoid_table"})
     tools = {item.kind: (sorted(item.spec_tools), sorted(item.qualify_tools)) for item in registry.backends()}
     assert tools == {
         "synthetic": ([], []),
+        "humanoid_table": ([], []),
         "robotwin": (["compose", "spec", "tasks"], ["configs", "merge", "prepare", "qualify", "seal"]),
         "libero_pro": (["compose", "spec", "tasks"], ["motion"]),
         "robodojo": (["compose", "spec", "tasks"], ["card", "motion", "motion-metrics", "motion-replay", "physics-probe",

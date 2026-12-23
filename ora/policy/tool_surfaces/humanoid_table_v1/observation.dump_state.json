@@ -1,0 +1,24 @@
+{
+  "schema": "ora.toolkit-tool.v1",
+  "name": "observation.dump_state",
+  "description": "Use when: read the current or a saved public robot-state snapshot. Effect: read-only. Returns: the state, camera inventory and main-camera image identity. Does not: establish that a saved state remains current. On error: request an available observation step or wait for a fresh observation.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "step": {"type": ["integer", "null"], "minimum": 0, "description": "Saved observation step; null or omitted selects the latest."}
+    },
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {"type": "object"},
+      "camera_inventory": {"type": "object"},
+      "image_camera": {"type": "string"},
+      "image_source_sha256": {"type": "string"},
+      "image_sha256": {"type": "string"}
+    },
+    "required": ["state", "camera_inventory", "image_camera", "image_source_sha256", "image_sha256"],
+    "additionalProperties": true
+  }
+}
