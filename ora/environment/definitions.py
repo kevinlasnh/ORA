@@ -414,7 +414,7 @@ class EnvironmentDefinition:
                 else ({
                     "group_id": "fixed_humanoid_dual_arm",
                     "members": ["left", "right"],
-                    "synchronous_pose_execution": True,
+                    "synchronous_pose_execution": False,
                 },)
                 if descriptor_v2 and self.environment_id == "humanoid_table"
                 else ()
@@ -422,7 +422,7 @@ class EnvironmentDefinition:
             camera_roles=(
                 {name: role for name, role in {
                     "observer_camera": "fixed_third_person_workspace",
-                    "head_camera": "fixed_overhead",
+                    "head_camera": "head_mounted" if self.environment_id == "humanoid_table" else "fixed_overhead",
                     "front_camera": "fixed_front",
                     "left_camera": "left_wrist",
                     "right_camera": "right_wrist",

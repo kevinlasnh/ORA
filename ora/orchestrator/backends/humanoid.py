@@ -50,6 +50,7 @@ def resolve_runtime(
     runtime.setdefault("policy_cameras", list(PUBLIC_CAMERAS))
     runtime.setdefault("simulator_root", str(SIMULATOR_ROOT))
     runtime.setdefault("request_timeout_s", 600)
+    runtime.setdefault("connection_timeout_s", 3)
     runtime.setdefault("startup_timeout_s", 30)
     runtime.setdefault("close_timeout_s", 30)
     runtime.setdefault("public_environment_context", {

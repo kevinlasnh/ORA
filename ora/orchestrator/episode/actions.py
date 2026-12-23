@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 #: Environment-reported reasons that are infrastructure, not task, boundaries.
 _INFRASTRUCTURE_STATUS_REASONS = {
     "libero_control_health_fault",
+    "humanoid_control_health_fault",
 }
 
 
@@ -51,6 +52,18 @@ def dispatch_action(
             loop.runtime, action,
             should_stop=should_stop,
         )
+        # 固定人形的执行器会额外报告超时、中止或数值故障；即使最后一次
+        # 位置残差恰好落入阈值，也不能将这些未完成动作写成到位。
+        if receipt.get("schema") == "ora.composite-motion-receipt.v1":
+            for phase in receipt.get("phase_receipts", []):
+                record = phase.get("receipt") or {}
+                detail = record.get("receipt") or {}
+                if (phase.get("phase") == "pose" and detail.get("schema") == "humanoid-table-receipt.v1"
+                        and detail.get("execution_status") != "reached"):
+                    phase["status"] = "not_reached"
+                    receipt["pose_reached"] = False
+                    receipt["pose_residual"] = {**(receipt.get("pose_residual") or {}),
+                                                "reason": detail.get("reason", "not_reached")}
     return receipt, captured_after_action
 
 

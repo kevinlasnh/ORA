@@ -51,6 +51,7 @@ class HumanoidRpcEnvironmentSession:
         self.seed = seed
         self.max_sim_steps = max_sim_steps
         self.action_codec = action_codec or "target_state_v4"
+        self.owner_token = uuid.uuid4().hex
         socket_value = self.runtime.get("rpc_socket") or os.environ.get("HUMANOID_TABLE_RPC_SOCKET")
         self.owns_socket = not bool(socket_value)
         # Unix socket 路径长度有限，输出目录可能很深，缺省使用随机短路径。
@@ -61,8 +62,10 @@ class HumanoidRpcEnvironmentSession:
             self.simulator_root = Path(__file__).resolve().parents[4] / self.simulator_root
         self.startup_timeout_s = float(self.runtime.get("startup_timeout_s", 30))
         self.request_timeout_s = float(self.runtime.get("request_timeout_s", 600))
+        self.connection_timeout_s = float(self.runtime.get("connection_timeout_s", 3))
         self.process: subprocess.Popen[Any] | None = None
         self.started = False
+        self.claimed = False
         self.terminal = False
         self.observation_sequence = 0
         self.action_sequence = 0
@@ -73,16 +76,19 @@ class HumanoidRpcEnvironmentSession:
         return resolve_runtime_descriptor(self.runtime, action_codec=self.action_codec).as_dict()
 
     def _call(self, method: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        request = {"method": method, "params": dict(params or {})}
-        deadline = time.monotonic() + self.request_timeout_s
+        request = {"method": method, "params": dict(params or {}), "token": self.owner_token}
+        deadline = time.monotonic() + self.connection_timeout_s
         while True:
             connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
-                connection.settimeout(max(1.0, deadline - time.monotonic()))
+                connection.settimeout(max(0.1, deadline - time.monotonic()))
                 connection.connect(str(self.socket_path))
+                connection.settimeout(self.request_timeout_s)
                 break
             except (FileNotFoundError, ConnectionRefusedError, socket.timeout, OSError) as exc:
                 connection.close()
+                if self.process is not None and self.process.poll() is not None:
+                    raise HumanoidRpcError(f"仿真窗口已退出，退出码 {self.process.returncode}") from exc
                 if time.monotonic() >= deadline:
                     raise HumanoidRpcError(f"连接仿真 RPC 失败：{exc}") from exc
                 time.sleep(0.05)
@@ -113,8 +119,7 @@ class HumanoidRpcEnvironmentSession:
                 probe.close()
                 return
             except OSError:
-                # A crashed GUI can leave the filesystem entry behind. It is
-                # safe to remove only our own socket after a refused probe.
+                # 图形进程异常退出可能遗留 socket，只在连接被拒绝且属于本会话时清理。
                 if not self.owns_socket:
                     raise HumanoidRpcError(f"无法连接指定的仿真 RPC：{self.socket_path}") from None
                 self.socket_path.unlink(missing_ok=True)
@@ -144,6 +149,8 @@ class HumanoidRpcEnvironmentSession:
     def start(self) -> dict[str, Any]:
         try:
             self._launch_if_needed()
+            self._call("claim", {"token": self.owner_token, "pid": os.getpid()})
+            self.claimed = True
             state = self._call("start")
         except Exception:
             self.close()
@@ -181,8 +188,7 @@ class HumanoidRpcEnvironmentSession:
         observation_id = f"humanoid_table:{self.observation_sequence:06d}"
         source = Path(destination) / observation_id
         result = self._call("observe", {"directory": str(source)})
-        # The client owns the evidence directory identity. The simulator's
-        # internal counter is informational and need not share this spelling.
+        # 证据目录由客户端编号；仿真进程的内部计数仅用于诊断。
         returned_id = observation_id
         cameras = result.get("cameras")
         proprioception = result.get("proprioception")
@@ -238,7 +244,7 @@ class HumanoidRpcEnvironmentSession:
         return validate_environment_status({
             "schema": ENVIRONMENT_STATUS_SCHEMA,
             "phase": "terminal" if terminal else "running", "terminal": terminal,
-            "reason": "operator_stop" if terminal else None,
+            "reason": str(raw.get("reason") or "operator_stop") if terminal else None,
             "source": "humanoid_table_rpc", "policy_visibility": "control_only", "signals": [],
         })
 
@@ -256,8 +262,7 @@ class HumanoidRpcEnvironmentSession:
     def persist_official_verdict(self) -> dict[str, Any]:
         verdict = {"schema": "ora.humanoid-table-verdict.v1", "official_success": None,
                    "diagnostic_complete": True, "source": "operator_judged_free_play"}
-        # Free play has no official evaluator. The contract requires a null
-        # verdict method but the play evidence contract forbids a verdict file.
+        # 自由交互不提供任务判定，履行空结果接口且不生成结果文件。
         return verdict
 
     def finalize_operator_video(self) -> dict[str, Any] | None:
@@ -265,9 +270,13 @@ class HumanoidRpcEnvironmentSession:
 
     def close(self) -> None:
         try:
-            # 附着到用户已有窗口时，只断开客户端，不停止或删除用户的仿真会话。
-            if self.owns_socket and self.socket_path.exists():
-                self._call("close", {})
+            # 附着已有窗口时释放控制权，但不停止或删除用户的仿真会话。
+            if self.socket_path.exists() and self.claimed:
+                try:
+                    self._call("close", {})
+                except HumanoidRpcError:
+                    # 关闭窗口后仍需回收自身子进程与 socket，不能掩盖原有故障。
+                    pass
         finally:
             if self.process is not None and self.process.poll() is None:
                 self.process.terminate()
@@ -276,6 +285,7 @@ class HumanoidRpcEnvironmentSession:
                 except subprocess.TimeoutExpired:
                     self.process.kill()
             self.process = None
+            self.claimed = False
             if self.owns_socket:
                 self.socket_path.unlink(missing_ok=True)
 
