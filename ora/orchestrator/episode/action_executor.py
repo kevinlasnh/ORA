@@ -26,6 +26,11 @@ def _record(receipt: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _motion_reached(receipt: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
     record = _record(receipt)
+    if (record.get("schema") == "humanoid-table-receipt.v1"
+            and record.get("execution_status") != "reached"):
+        # 先尊重仿真执行器的故障或超时结果，才能在同一复合动作内阻止后续夹爪阶段；
+        # 最终几何残差即使偶然达标，也不能覆盖执行器报告的未完成状态。
+        return False, {"reason": record.get("reason") or "not_reached"}
     if record.get("schema") == "ora.composite-motion-receipt.v1":
         phases = record.get("phase_receipts")
         if isinstance(phases, list):

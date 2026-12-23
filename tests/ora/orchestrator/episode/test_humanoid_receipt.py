@@ -1,34 +1,65 @@
-"""固定人形动作故障必须在 Supervisor 的回执中如实呈现。"""
+"""固定人形执行器回执必须在复合动作执行夹爪前生效。"""
 
-from types import SimpleNamespace
+import pytest
 
-from ora.orchestrator.episode import actions
+from ora.orchestrator.episode.action_executor import execute_runtime_action
+from ora.orchestrator.episode.actions import post_action_boundary
 
 
-def test_humanoid_warning_overrides_geometric_pose_success(monkeypatch):
-    # 模拟执行器虽然最后落入几何阈值，却同时报告了数值告警。
-    receipt = {
-        "schema": "ora.composite-motion-receipt.v1", "pose_reached": True,
-        "pose_residual": {"translation_m": 0.001},
-        "phase_receipts": [{"phase": "pose", "status": "reached", "receipt": {"receipt": {
-            "schema": "humanoid-table-receipt.v1", "execution_status": "not_reached",
-            "reason": "simulator_warning",
-        }}}],
-    }
-    monkeypatch.setattr(actions, "execute_runtime_action", lambda *args, **kwargs: receipt)
-    result, _ = actions.dispatch_action(SimpleNamespace(runtime=None), {}, {}, should_stop=lambda: False)
+ACTION = {
+    "schema": "ora-action.v4", "observation_id": "o", "action_id": "a",
+    "action": "target_state", "bound_observation_sha256": "h",
+    "arguments": {
+        "arm": "right",
+        "pose": {"position_m": [0.1, 0.0, 1.0], "orientation_xyzw": [0, 0, 0, 1]},
+        "gripper": 0.0,
+    },
+}
+
+
+class Runtime:
+    def __init__(self, status, reason, schema="humanoid-table-receipt.v1"):
+        self.status_value = status
+        self.reason = reason
+        self.schema = schema
+        self.executed = []
+
+    def status(self):
+        return {"terminal": False, "reason": None}
+
+    def execute(self, phase):
+        self.executed.append(phase["action"])
+        # 两个位姿相同，使测试专门验证执行状态能否覆盖几何到位结果。
+        return {"receipt": {
+            "schema": self.schema, "execution_status": self.status_value, "reason": self.reason,
+            "commanded_pose_xyz_xyzw": [0.1, 0, 1, 0, 0, 0, 1],
+            "reached_pose_xyz_xyzw": [0.1, 0, 1, 0, 0, 0, 1],
+        }}
+
+
+@pytest.mark.parametrize("reason", ["simulator_warning", "step_limit", "wall_timeout", "aborted"])
+def test_failure_skips_gripper_even_when_pose_is_geometrically_reached(reason):
+    runtime = Runtime("not_reached", reason)
+    result = execute_runtime_action(runtime, ACTION)
+    assert runtime.executed == ["move_pose"]
+    assert [phase["status"] for phase in result["phase_receipts"]] == [
+        "not_reached", "skipped_motion_not_reached",
+    ]
     assert result["pose_reached"] is False
-    assert result["phase_receipts"][0]["status"] == "not_reached"
-    assert result["pose_residual"] == {"translation_m": 0.001, "reason": "simulator_warning"}
-    boundary = actions.post_action_boundary(result, {"terminal": True, "reason": "humanoid_control_health_fault"})
-    assert boundary is not None and boundary[1] == "humanoid_control_health_fault"
+    assert result["pose_residual"]["reason"] == reason
 
 
-def test_other_backend_receipt_is_unchanged(monkeypatch):
-    receipt = {"schema": "ora.composite-motion-receipt.v1", "pose_reached": True,
-               "phase_receipts": [{"phase": "pose", "status": "reached", "receipt": {"receipt": {
-                   "schema": "other-receipt.v1", "execution_status": "not_reached"}}}]}
-    monkeypatch.setattr(actions, "execute_runtime_action", lambda *args, **kwargs: receipt)
-    result, _ = actions.dispatch_action(SimpleNamespace(runtime=None), {}, {}, should_stop=lambda: False)
+@pytest.mark.parametrize("status,schema", [
+    ("reached", "humanoid-table-receipt.v1"),
+    ("not_reached", "other-receipt.v1"),
+])
+def test_success_and_other_backend_preserve_existing_behavior(status, schema):
+    runtime = Runtime(status, "example", schema)
+    result = execute_runtime_action(runtime, ACTION)
+    assert runtime.executed == ["move_pose", "set_gripper"]
     assert result["pose_reached"] is True
-    assert result["phase_receipts"][0]["status"] == "reached"
+
+
+def test_numerical_fault_is_infrastructure_boundary():
+    boundary = post_action_boundary({}, {"terminal": True, "reason": "humanoid_control_health_fault"})
+    assert boundary is not None and boundary[1] == "humanoid_control_health_fault"
