@@ -133,8 +133,15 @@ def resolve_play(
         raise RunSpecError("play.instruction_budgets takes " + ", ".join(_BUDGETS))
     bounded = {}
     for field in _BUDGETS:
-        bounded[field] = _positive_int(instruction_budgets[field], f"play.instruction_budgets.{field}")
-        if bounded[field] > budgets[field]:
+        # Free Play 允许明确把单条 instruction 的机器人动作步数设为 null；
+        # 这表示由 Agent 的最终文本报告结束 instruction，而非由步数截断。
+        if field == "max_robot_decisions" and instruction_budgets[field] is None:
+            if runtime.get("kind") != "humanoid_table":
+                raise RunSpecError("play.instruction_budgets.max_robot_decisions=null 仅适用于 humanoid_table")
+            bounded[field] = None
+        else:
+            bounded[field] = _positive_int(instruction_budgets[field], f"play.instruction_budgets.{field}")
+        if bounded[field] is not None and bounded[field] > budgets[field]:
             raise RunSpecError(f"play.instruction_budgets.{field} exceeds the session's budgets.{field}")
     draw = raw.get("draw", {})
     if not isinstance(draw, Mapping) or not all(

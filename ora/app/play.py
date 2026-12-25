@@ -67,7 +67,10 @@ PLAY_TASK = ("Free play in this scene: carry out the operator's instructions, on
              "the operator may also talk to you while you work.")
 ENVIRONMENTS = ("synthetic", "libero", "robotwin", "robodojo", "yam", "humanoid_table")
 #: Each instruction, and the whole session (the plan's budgets).
+# 固定人形 Free Play 的单条 instruction 不限制机器人动作步数；Agent 以文本报告结束该 instruction。
+# 模型调用和墙钟预算仍保留，避免提供者或进程失控时无限占用资源。
 INSTRUCTION_BUDGETS = {"max_robot_decisions": 24, "max_model_calls": 80, "wall_time_s": 1200}
+HUMANOID_INSTRUCTION_BUDGETS = {"max_robot_decisions": None, "max_model_calls": 80, "wall_time_s": 1200}
 SESSION_BUDGETS = {"max_robot_decisions": 400, "max_model_calls": 1600, "wall_time_s": 14400}
 
 
@@ -165,8 +168,11 @@ def draw_scenes(pool: Sequence[Any], count: int, rng: random.Random, *, first: A
 
 
 def play_block(scenes: Sequence[Mapping[str, Any]], draw: Mapping[str, Any]) -> dict[str, Any]:
+    budgets = (HUMANOID_INSTRUCTION_BUDGETS
+               if scenes and scenes[0].get("environment") == "humanoid_table"
+               else INSTRUCTION_BUDGETS)
     return {"scene": dict(scenes[0]), "scenes": [dict(scene) for scene in scenes],
-            "instruction_budgets": dict(INSTRUCTION_BUDGETS), "draw": dict(draw)}
+            "instruction_budgets": dict(budgets), "draw": dict(draw)}
 
 
 def provider_policy_for(provider: str | None, environment: str = "synthetic") -> dict[str, Any]:

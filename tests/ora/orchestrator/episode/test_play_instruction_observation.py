@@ -11,6 +11,7 @@ observation and its delivery carries a note that says so.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -82,6 +83,17 @@ def _fake_publish(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: bo
         return {"observation": step}, {"terminal": False}
 
     monkeypatch.setattr(play, "publish_observation", publish)
+
+
+def test_unlimited_instruction_does_not_stop_on_robot_decision_count(tmp_path: Path) -> None:
+    loop, _, _ = _waiting_loop(tmp_path / "run")
+    loop.instruction_budgets = {"wall_time_s": 3600, "max_model_calls": 80,
+                                "max_robot_decisions": None}
+    loop.segment = {"started_unix_s": time.time(), "model_calls_at_start": 0,
+                    "decisions_at_start": 0}
+    loop.decisions = 10_000
+    assert loop._check_instruction_budget() is False
+    assert loop.script_action_refusal() is None
 
 
 def test_a_new_instruction_takes_one_fresh_observation_before_its_first_model_call(

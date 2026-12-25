@@ -357,7 +357,8 @@ class PlayLoop(EpisodeLoop):
             return "no_instruction_running"
         if self.scene_over:
             return "scene_ended"
-        if self.decisions - self.segment["decisions_at_start"] >= self.instruction_budgets["max_robot_decisions"]:
+        max_decisions = self.instruction_budgets["max_robot_decisions"]
+        if max_decisions is not None and self.decisions - self.segment["decisions_at_start"] >= max_decisions:
             return "instruction_robot_decision_budget"
         return None
 
@@ -583,7 +584,8 @@ class PlayLoop(EpisodeLoop):
         reason = None
         if time.time() - segment["started_unix_s"] >= budgets["wall_time_s"]:
             reason = "instruction_wall_time_budget"
-        elif self.decisions - segment["decisions_at_start"] >= budgets["max_robot_decisions"]:
+        elif (budgets["max_robot_decisions"] is not None
+              and self.decisions - segment["decisions_at_start"] >= budgets["max_robot_decisions"]):
             reason = "instruction_robot_decision_budget"
         elif self.model_calls - segment["model_calls_at_start"] >= budgets["max_model_calls"]:
             reason = "instruction_model_call_budget"
