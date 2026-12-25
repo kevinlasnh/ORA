@@ -260,6 +260,19 @@ def test_terminal_world_view_follows_the_terminal_and_explicit_options(monkeypat
     assert terminal_observer(argparse_namespace()) is not None
 
 
+def test_humanoid_play_does_not_start_a_browser_world_view_by_default(monkeypatch):
+    from ora.app import play
+    from ora.app import world
+
+    launched = []
+    monkeypatch.setattr(world, "terminal_observer", lambda _args: launched.append(True) or object())
+    args = argparse_namespace(environment="humanoid_table", world_port_given=False,
+                              world_public_url=None, no_attach=False, prepare_only=False)
+    assert play.play_world_observer(args) is None and launched == []
+    args.world_port_given = True
+    assert play.play_world_observer(args) is not None and launched == [True]
+
+
 def test_attach_parses_the_world_options_ora_remote_passes():
     args = build_parser().parse_args(["attach", "run-1", "--world-port", "40201", "--world-browser", "off",
                                               "--world-public-url", "http://127.0.0.1:5000/live"])

@@ -450,12 +450,26 @@ def run(args: argparse.Namespace) -> int:
             return 0
         if _needs_launch_confirmation(args.environment, spec) and not args.confirm_launch:
             raise ValueError("a real environment launches only with --confirm-launch")
-        from .world import terminal_observer
-        return launch(spec, node=node, no_attach=args.no_attach, world=terminal_observer(args))
+        return launch(spec, node=node, no_attach=args.no_attach, world=play_world_observer(args))
     except (OSError, RuntimeError, ValueError, KeyError, ImportError) as exc:
         print(f"ora play: {exc}", file=sys.stderr)
         return 2
 
 
+def play_world_observer(args: argparse.Namespace):
+    """Select the optional browser view for ``ora play``.
+
+    The humanoid tabletop already owns a visible Qt/MuJoCo window. Its ORA
+    browser view remains an explicit opt-in through ``--world-port`` or
+    ``--world-public-url``.
+    """
+    from .world import terminal_observer
+
+    if (args.environment == "humanoid_table"
+            and not (getattr(args, "world_port_given", False) or args.world_public_url is not None)):
+        return None
+    return terminal_observer(args)
+
+
 __all__ = ["AUDIT", "EXPERIMENT", "PLAY_TASK", "audit", "compose_play", "draw_scenes", "play_spec", "register",
-           "run", "scene_description"]
+           "play_world_observer", "run", "scene_description"]
