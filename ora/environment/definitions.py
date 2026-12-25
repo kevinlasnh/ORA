@@ -520,7 +520,7 @@ def _yam(runtime: Mapping[str, Any], action_codec: str | None) -> dict[str, Any]
 
 
 def _humanoid_table(runtime: Mapping[str, Any], action_codec: str | None) -> dict[str, Any]:
-    """Public descriptor of the fixed 0901 dual arm MuJoCo scene."""
+    """Public descriptor of the wheeled humanoid V2.0 upper-body MuJoCo scene."""
 
     return {
         "environment_id": "humanoid_table",

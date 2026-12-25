@@ -1,4 +1,4 @@
-"""ORA free-play backend for the fixed 0901 dual-arm tabletop scene.
+"""ORA free-play backend for the wheeled humanoid V2.0 upper-body tabletop scene.
 
 The scene is operator judged. This backend deliberately publishes no task
 success predicate and keeps one simulator session alive across instructions.
@@ -86,7 +86,7 @@ def build_environment_session(**kwargs: Any) -> Any:
 
 class HumanoidPlay:
     environment = ENVIRONMENT
-    display_name = "Fixed humanoid tabletop"
+    display_name = "Wheeled humanoid V2.0 upper-body tabletop"
     scene_sets = False
     bound_record = False
 
@@ -103,7 +103,7 @@ class HumanoidPlay:
         return play_scenes.draw_from(scenes, rng)
 
     def label(self, scene: PlayScene) -> str:
-        return "Fixed humanoid tabletop"
+        return "Wheeled humanoid V2.0 upper-body tabletop"
 
     def build_spec(self, spec: dict[str, Any], chosen: PlayScene, *, host: str | None,
                    resource_profile: str | None, service_report: Path | None, root: Path) -> None:

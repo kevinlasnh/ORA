@@ -71,7 +71,7 @@ f20389937c3cdb9f62147ce72834a5b1bbe33e60026bdeee99d1a9798b5486db  ora/policy/emb
 7dd7ccd8e993f8c9c968cd829d8798b01b792d5798000d22558c2884acdce68a  ora/policy/embodiments/droid-franka-robotiq/descriptor-public-geometry-v1.json
 403bf5e02cdbcba9cf416963da62adfb83720884f17bd9e180a59a3fbbbd2a19  ora/policy/embodiments/droid-franka-robotiq/manual-public-geometry-v1.md
 de62339563ae279e525e17e87a2ec12049a2d84303c57963e20bc539762fefcc  ora/policy/embodiments/droid-franka-robotiq/wording-review-public-geometry-v1.json
-e7a3c5ad7656d486384e92af16b79abaf8e8f63c8096e41dc5b2c0661e17da5d  ora/policy/embodiments/fixed-humanoid-0901-piper/manual-v1.md
+c2509b1dd766f3db91233c6be6d6cd13e02d4f7859ed561dabaa1736cc3686d9  ora/policy/embodiments/fixed-humanoid-0901-piper/manual-v1.md
 1a370566615f8b43d35c57343f45cb41fb745781b9c081abbb40ceb3d6a62fd5  ora/policy/embodiments/franka-panda/control-local-cpu-v1.json
 e1d4cf7b36ee47e001436233d7488228a298f1a74ce9841e795bca205ea4a4e1  ora/policy/embodiments/franka-panda/descriptor-public-geometry-direct-v1-controller-feedback-v1-session-split-v1-flat-surface-v1.json
 17453ef570167721269d3ea3c9d7b77484c4201cfe859d5e940b5beb516f25f9  ora/policy/embodiments/franka-panda/descriptor-public-geometry-direct-v1-controller-feedback-v1-session-split-v1.json
@@ -92,7 +92,7 @@ ddc700a8039672833bf2e009374dc15d4d7cbaf00ca56d066fd0c3fd45a724b9  ora/policy/emb
 6fa57f129fbffe2c322705cf352ca179b218f75fcf2c76c190f1b1e0e48f35c0  ora/policy/embodiments/yam-station/descriptor-public-geometry-v1.json
 bc69609cb333b3fd03dc8c54f8efa57002f611df49d87456daa81676c372118c  ora/policy/embodiments/yam-station/manual-public-geometry-v1.md
 70d52930630768bb1ccf7daa2546aa728b9a81d12a0088eb92b99708e702f150  ora/policy/embodiments/yam-station/wording-review-public-geometry-v1.json
-89033accc872cb8db7d1e2cd4e1214328d6bf6cc42dc65abc164805711201b75  ora/policy/environments/humanoid-table/boundary-v1.md
+1f2561992dbbfabc4138acff328636008a4064a88c7b50e42b9f3b94e9d85ab0  ora/policy/environments/humanoid-table/boundary-v1.md
 e379fc3ab8c203a05d77f5c5a5cf48d8ec2c17d0170948c51ce42414268cd585  ora/policy/environments/humanoid-table/context-profile-public-v1.json
 0f29133a0c092aa66a87f2db570bd9f891c864ff8109c885a6b6fcfa78aeb03f  ora/policy/environments/libero_pro/boundary-v2.md
 e44306251c700c34f23decece61941eb9af1a2a3978c746ffb553237c2ff24b8  ora/policy/environments/libero_pro/context-profile-local-cpu-v1.json
