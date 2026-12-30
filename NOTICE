@@ -3,6 +3,10 @@ Copyright 2026 ORA contributors
 
 Original ORA code is distributed under Apache License 2.0.
 
+This fork replaces the original runtime with a robot-only harness.
+The historical references below describe the source tree at b14d8a1.
+The listed planner, web and simulator components are no longer bundled.
+
 The vendored RoboTwin planner/robot adapters derive from RoboTwin at
 c3ddfa8b97d5519efa828b075999bd0006778e5e (MIT). The full upstream notice is
 in third_party/ROBOTWIN_LICENSE.txt.

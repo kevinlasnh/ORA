@@ -1,76 +1,38 @@
-# ora-pi
+# ORA 的 Pi 运行时
 
-## Responsibility
+这里只使用 Pi 的 `runAgentLoop`、模型协议和 TUI 组件。闭环从 [main.ts](src/main.ts) 进入，先读取根目录配置，加载唯一选中的 [本体目录](../robots/README.md)，再启动终端。不会扫描用户的编程工具、扩展、项目规则或通用提示词。
 
-ORA's default agent core, in TypeScript on the pinned
-[Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) packages,
-and ORA's web page. For every `native_api` run the Supervisor starts
-`node ora-pi/src/main.ts --rpc-fd N` under Node's permission model and drives
-it over a JSON-lines RPC channel. The core owns the conversation: the provider
-loop, request assembly, context management and the agent-side evidence. Tools,
-the ToolSurface, robot semantics and all authority over the robot stay in
-Python: the core calls back into `ora/agent/pi/` for every tool, observation
-and static context slot, and may write only the run's agent evidence.
+## 一次用户指令
 
-| Path | Holds |
-|---|---|
-| `src/main.ts`, `src/rpc.ts` | The entry point (headless under the Supervisor, or serving Pi's terminal UI and RPC to attached clients) and the RPC peer |
-| `src/core/` | One policy session turn by turn (`session.ts`), the Pi integration (`pi_bridge.ts`), tool dispatch, retention hints, persistence for a restarted process, credentials for `/login` |
-| `src/context/` | The Context pipeline, ported byte for byte from the retired Python core: `stages/` the stage driver and the stages lossless retention runs as (management v6 and v8; [README](src/context/stages/README.md)), `native.ts` the pipeline and the `rewrite_compact_v1` projection, the rollout compactor, request assembly and size, context packs and the compact view; `memory/` the Context artifacts |
-| `src/provider/` | The OpenAI-compatible and Anthropic Messages wire projections, recovery, transport and the fake and replay providers |
-| `src/evidence/` | `agent-events.jsonl`, content-addressed artifacts, the session manifest and write durability |
-| `src/play/` | Free play (`ora play`): Pi's agent loop, context and terminal UI, the robot tools only by default (`--code-mode`: ORA's sandboxed coding tools), the image window, the robot socket, a real cell's operator commands (`ora cell`, `cell.ts`) |
-| `src/rpc/`, `src/tui/` | Pi's RPC protocol for clients attached to a run (`bin/ora-rpc-attach`) and the terminal UI behind `ora attach`, `ora interactive` and session export |
-| `src/watch/` | The pi-tui front end of `ora watch` and `ora interactive --spec`, which starts `python -m ora.app.backend` |
-| `src/jcs.ts`, `src/pyjson.ts` | JSON canonicalization and Python-compatible JSON for values that cross the language boundary |
-| `test/` | The core's unit tests (`node --test`) |
-| `web/` | ORA's web page for a live run (`ora web`) and replay (`ora replay`): a React client (`web/src/`) and its Node server (`web/server/`), with its own `package.json` and tests |
+1. [commands.ts](src/commands.ts) 处理本地斜杠命令。自然语言指令在队首真正开始执行时，由 [loop.ts](src/loop.ts) 请求本体采集一次。
+2. [tools.ts](src/tools.ts) 分配会话内唯一编号并复制快照。图像和公开读数与用户指令一起发送，本机深度等私有数据留在快照中。可按编号重读最近的快照，保留数量由 `context.snapshots` 控制。
+3. [profile.ts](src/profile.ts) 组装 Card 和 Skill 索引，[loop.ts](src/loop.ts) 将它们与当前工具定义作为固定前缀。Pi 顺序运行工具，不插入场景说明、执行监管或自动重试。
+4. [model.ts](src/model.ts) 通过 Pi 的 Chat Completions 兼容客户端调用 DeepSeek。保留多轮工具协议所需的推理字段，终端只显示最终正文、工具调用和回执。模型不会收到 Shell、读写工程文件等编程工具。
+5. [terminal.ts](src/terminal.ts) 渲染增量正文与简短回执。每批调用完成后再提交历史。后续请求失败不会抹掉此前已执行的动作。取消时保留已返回的结果，为未执行的调用补齐取消回执。
 
-`context_token_estimator=image_aware_v1` estimates rewrite retention's requests
-(the toolkit-only RoboDojo baseline `robodojo_toolkit_v1` selected it; that
-baseline was retired on 2026-10-31 and the code stays for its sealed runs).
-`context/native.ts` reuses the lossless image-pressure helper, records both raw
-and image-aware estimates, and anchors usage calibration to the latter.
+## 统一工具回执
 
-## What belongs here, and what does not
+| 字段 | 语义 |
+| --- | --- |
+| `tool`、`call_id` | 工具名称、与模型调用对应的编号 |
+| `observation_id` | 此次操作依据或返回的快照，读取过期帧时保留原编号 |
+| `success` | 本次工具是否成功 |
+| `state_changed` | 工具报告的变化，取 `true`、`false` 或未知 `null` |
+| `data` | 本体给出的结构化结果，图像另作内容块传输 |
+| `error`、`message` | 失败码和原因，成功时为空 |
+| `retryable` | 工具报告的可重试性，框架不会因此自动重试 |
+| `duration_ms` | 本地执行耗时，单位毫秒 |
 
-Here: the model loop and everything it needs that is robot-agnostic, and the
-browser and terminal front ends of a run. Not here: tools, observation
-projection rules, the ToolSurface and prompt composition, admission and
-evaluation; they are Python (`ora/agent/`, `ora/orchestrator/`), and the core
-receives their results over RPC. The robot-specific names the context port
-needs are in one place, `src/context/domain_defaults.ts`.
+未知工具与参数错误等 Pi 调用失败也转换为这种格式。取消时已进入工具的异常默认记为状态未知，未开始的调用记为未变化。日志中的 `receipt` 条目保留整份 JSON 文本，按调用和快照编号可与相邻事件关联。
 
-## Dependency direction
+## 历史压缩
 
-The core depends on the Pi packages pinned in `package.json` and
-`package-lock.json`, and on the Python side only through the RPC protocol
-(`ora/agent/pi/rpc.py`, `core_process.py`, `tool_rpc.py`); it imports no
-Python. Python reaches it by path (`ora/agent/pi/core_process.py` names
-`ora-pi/src/main.ts`), as do `ora attach`, `ora web` and `ora watch --ui pi`.
-`web/` talks to a run through the core's RPC socket and the run's evidence
-directory.
+Pi 的基本循环提供请求钩子，编程 Agent 的压缩器和提示词没有载入。[context.ts](src/context.ts) 在 `prepareRequest` 中估算历史大小，达到阈值后保留最近对话、当前指令及配对的工具调用与回执。较早的历史交给同一模型做无工具摘要，排除历史图像和内部推理内容。手动 `/compact` 在空闲时压缩全部已完成历史。
 
-## Entry points
+只有得到完整摘要才替换对话。Card、Skill 索引及工具声明从不进入摘要，原文始终随主请求发送。Skill 正文作为一次工具结果，可以随历史压缩并再次调用。历史与快照只保存在当前进程，日志不进入下一次启动的上下文。
 
-- `node ora-pi/src/main.ts --rpc-fd N`: started by `ora/agent/pi/core_process.py`.
-- `ora-pi/src/tui/attach.ts`, `view.ts`, `export.ts`, `pick.ts`: started by
-  `ora attach`, `ora sessions export` and the launch pickers.
-- `ora-pi/src/watch/index.mjs`: started by `ora watch --ui pi` and `ora
-  interactive --spec`.
-- `src/rpc/attach.ts` (`bin/ora-rpc-attach`): a stand-in for `pi --mode rpc`
-  that attaches a Pi RPC client to a live run; `ora web` starts it for the
-  page's server.
-- `npm ci --prefix ora-pi` installs the core (Node.js >= 22.19);
-  `node --test ora-pi/test/*.test.ts ora-pi/test/*.test.mjs` runs its tests.
-  `ora web setup` installs and builds `web/`.
+## 修改位置
 
-## Documentation
-
-- [How ORA works: the agent core](../docs/how-ora-works.md#the-agent-core)
-- [Agent core configuration](../docs/reference/configuration-and-evidence.md#agent-core)
-- [Context assembly](../docs/context-assembly.md)
-- [Interactive sessions](../docs/usage/interactive.md),
-  [free play](../docs/usage/play.md) and the
-  [web view](../docs/usage/remote.md#web-view)
-- [ora/agent/README.md](../ora/agent/README.md), the Python half
+- 更换本体及模型参数用 [config.yaml](../config.yaml)。入口、帮助与补全由 [commands.ts](src/commands.ts) 的同一份登记表驱动。
+- 新本体遵循 [contract.ts](src/contract.ts)。不把本体特定的工具名、关节、场景或参数写进 Pi 循环。
+- [test/](test/) 使用真实 Pi 编辑器与协议客户端，以内存终端和流式响应回放替换外部设备和服务。检验方式见 [贡献说明](../CONTRIBUTING.md)。

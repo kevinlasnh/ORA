@@ -72,5 +72,9 @@ external/RoboTwin/
 *.log
 *.tmp
 
-# A run's source overlay (ora/orchestrator/spec/source_overlay.py), written by whoever prepared the checkout
+# 保留旧版文档构建输出的忽略规则，避免历史构建文件混入新版提交。
+/docs-site/.blume/
+/docs-site/.astro/
+/docs-site/.generated/
+/docs-site/public/
 .ora-source-overlay.json

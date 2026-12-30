@@ -1,0 +1,21 @@
+# 启动只加载这一份本体目录。reference 仅有进程内读数和标记，无设备连接和固定场景。
+robot: reference
+deepseek:
+  # 沿用 ORA 的 DeepSeek Flash Low 16K 配置。凭据只从本机读取，不写进这里。
+  base_url: https://api.deepseek.com
+  model: deepseek-flash
+  reasoning: low
+  context_window: 1048576
+  max_output_tokens: 16384
+  timeout_ms: 60000
+context:
+  # Pi 每次发请求前按估算量压缩旧消息，保留完整的工具调用与回执组。
+  compact_after_tokens: 48000
+  keep_recent_tokens: 12000
+  image_tokens: 1200
+  summary_tokens: 1600
+  snapshots: 8
+terminal:
+  menu_rows: 6
+  history_lines: 300
+  log_directory: outputs/logs

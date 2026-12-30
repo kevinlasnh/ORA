@@ -1,7 +1,7 @@
-# Security
+# 本地凭据与数据
 
-Please report credential exposure, sandbox/authority bypass or evidence tampering privately through [GitHub private vulnerability reporting](https://github.com/fast-rua/ORA/security/advisories/new). If that feature is unavailable, contact a repository maintainer privately before sharing reproductions containing sensitive information. Do not file a public issue with API keys, private endpoints or raw request archives.
+模型只接收当前本体 Card、技能目录、工具声明、用户指令、所选观测及会话历史。工具显式返回的数据也会进入模型。请确认这些信息可以交给所配置的服务。原始深度等仅本机使用的数组放入快照的 `local` 字段。
 
-Include the affected commit/version, the boundary crossed, a minimal reproduction and the expected authority. Redact credentials and private observations. ORA's model policy must not directly mutate the simulator, access evaluator-private state or set an official verdict.
+工具模块是本机代码，启动时由 Node.js 加载。仅使用可信的本体目录和模型端点。终端的取消请求会传给工具，已经产生的设备动作无法撤销，是否能中断运行中的动作取决于工具实现。内置参考本体只读时钟与修改进程内标记。
 
-Security fixes go to the latest 1.x release. Simulator SDKs, external services and model accounts have their own security/update policies. `ora doctor` reports setup discovery; a passing report is not a security or physical safety certification.
+请将 API 凭据保存在仓库外。运行日志包含指令、观测与回执数据，提交问题前请移除凭据和个人信息。涉及敏感信息的缺陷请私下联系当前仓库维护者，附上版本和最小复现步骤。
