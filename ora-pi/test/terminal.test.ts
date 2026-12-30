@@ -80,6 +80,33 @@ test("用 Pi 编辑器逐项操作斜杠菜单、参数补全、方向键、历�
   }
 });
 
+test("按本体能力显示控制权菜单，交还时清理快照，重新接管先采集，不请求模型", async () => {
+  const profile = await loadProfile("reference");
+  const transitions: boolean[] = [];
+  profile.set.setControl = async active => { transitions.push(active); };
+  const screen = new Screen();
+  const mock = responder(() => "不应调用");
+  const logs: string[] = [];
+  const ui = launchTerminal(profile, cfg, deepSeek(cfg, "sk-local", mock.fetch), (_, t) => logs.push(t), screen);
+  try {
+    const menu = await ui.commands.autocomplete().getSuggestions(["/"], 0, 1, { signal: new AbortController().signal });
+    assert.ok(["/manual", "/resume"].every(name => menu!.items.some(item => item.value === name)));
+    await ui.commands.warmup();
+    assert.match(logs.at(-1)!, /本地观测/);
+    const first = ui.session.frames.latestId!;
+    for (const input of ["/manual", "/manual", "/observe", "待命"]) await ui.commands.submit(input);
+    assert.equal(ui.session.frames.latestId, undefined);
+    assert.match(logs.join("\n"), /手动控制期间/);
+    assert.match(ui.commands.status(), /人工控制/);
+    await ui.commands.submit("/resume");
+    await ui.commands.submit("/resume");
+    assert.deepEqual(transitions, [false, true]);
+    assert.ok(ui.session.frames.latestId && ui.session.frames.latestId !== first);
+    assert.equal(ui.session.frames.read(first), undefined);
+    assert.equal(mock.requests.length, 0);
+  } finally { ui.commands.quit(); await ui.done; }
+});
+
 test("取消模型请求同时清空队列，下一轮能正常执行，手动压缩后可清空及退出", async () => {
   const terminal = new Screen();
   const logs: string[] = [];

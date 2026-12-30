@@ -1,11 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { root } from "./config.ts";
-import type { ToolSet } from "./contract.ts";
+import { toolkit, type ToolSet } from "./contract.ts";
 
 export interface Skill {
   name: string;
@@ -85,6 +85,13 @@ async function readSkills(directory: string) {
   return skills;
 }
 
+// 允许私有资料和工具留在操作者自己的工程内。目录完全由本机启动环境选择。
+export async function configuredProfile(name: string, external = process.env.ORA_ROBOT_DIR) {
+  if (!external?.trim()) return loadProfile(name);
+  const path = resolve(external);
+  return loadProfile(basename(path), dirname(path));
+}
+
 export async function loadProfile(name: string, directory = join(root, "robots")): Promise<Profile> {
   const folder = join(directory, name);
   const card = readCard(join(folder, "card"));
@@ -93,7 +100,8 @@ export async function loadProfile(name: string, directory = join(root, "robots")
   const system = [card, ...(index.length ? ["## Skills · 通过 skill_load 读取正文\n" + index.join("\n")] : [])].join("\n\n");
   // 仅加载本地配置选定的本体。模型参数只能查找已经建立的名称索引，不能导入任意模块。
   const module = await import(pathToFileURL(join(folder, "tools/index.mts")).href);
-  const set: ToolSet = await module.createTools();
+  const settings = join(folder, "config.yaml");
+  const set: ToolSet = await module.createTools(toolkit, existsSync(settings) ? parse(readFileSync(settings, "utf8")) : {});
   if (typeof set?.capture !== "function" || !Array.isArray(set.tools)) {
     throw new Error("本体 " + name + " 的 createTools() 必须提供 capture 和 tools");
   }

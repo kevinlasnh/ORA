@@ -22,11 +22,11 @@ async function main(args: string[]) {
     return console.error("交互会话需要终端。检查安装请运行 ./scripts/ora --check");
   }
   // 版本、帮助和用法错误不需要加载模型客户端、本体或编辑器，避免短命命令反复初始化整个 Pi。
-  const [{ deepSeek }, { loadProfile }, { Session }] = await Promise.all([
+  const [{ deepSeek }, { configuredProfile }, { Session }] = await Promise.all([
     import("./model.ts"), import("./profile.ts"), import("./loop.ts"),
   ]);
   const config = readConfig();
-  const profile = await loadProfile(config.robot);
+  const profile = await configuredProfile(config.robot);
   try {
     const engine = deepSeek(config);
     if (args[0] === "--check") {
@@ -46,12 +46,18 @@ async function main(args: string[]) {
       appendFileSync(filename, JSON.stringify({ time: new Date().toISOString(), kind, text }) + "\n", { mode: 0o600 });
     };
     log("start", profile.name + " · " + engine.model.id + " / " + config.deepseek.reasoning);
+    if (profile.set.start) {
+      console.log("正在启动 " + profile.name + " …");
+      await profile.set.start({ snapshots: config.context.snapshots });
+    }
     const running = launchTerminal(profile, config, engine, log);
     const shutdown = () => running.commands.quit();
     const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
     for (const signal of signals) process.on(signal, shutdown);
     process.stdin.once("end", shutdown);
     try {
+      // 第一次观测只预热本地快照。收到用户指令时重新采集，不主动向模型发消息。
+      if (profile.set.start) await running.commands.warmup();
       await running.done;
     } finally {
       for (const signal of signals) process.off(signal, shutdown);

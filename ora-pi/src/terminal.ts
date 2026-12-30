@@ -124,7 +124,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     invalidate() {},
     render(width) {
       const left = commands.busy ? "执行中 · Esc 取消" + (commands.waiting ? " · 排队 " + commands.waiting : "")
-        : engine.ready ? "就绪" : "未配置 DEEPSEEK_LOW_API_KEY";
+        : commands.manualControl ? "操作员控制 · /resume 接管" : engine.ready ? "就绪" : "未配置 DEEPSEEK_LOW_API_KEY";
       const right = "   /help 帮助   /quit 退出   ·   工具 " + session.calls + " 次，失败 " + session.errors + " 次";
       return [dim(truncateToWidth(" " + left + right, width))];
     },
@@ -150,6 +150,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   });
   print("输入指令，或输入 / 选择命令。Tab 补全，↑↓ 选择，Enter 提交。", "info");
   if (profile.name === "reference") print("本地参考本体 · 时钟与内存标记 · 未连接机器人", "info");
+  if (profile.set.setControl) print("Agent 控制 · /manual 交给操作员 · /resume 接管 · /observe 查看读数", "info");
   if (!engine.ready) print("可直接用 /observe 查看读数。模型对话需要配置 DEEPSEEK_LOW_API_KEY 后重启。", "warn");
   ui.start();
   return { commands, session, done };

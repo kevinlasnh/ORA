@@ -22,6 +22,7 @@ export interface Config {
     image_tokens: number;
     summary_tokens: number;
     snapshots: number;
+    image_batches: number;
   };
   terminal: { menu_rows: number; history_lines: number; log_directory: string };
 }
@@ -44,7 +45,7 @@ export function readConfig(path = join(root, "config.yaml"), env: NodeJS.Process
     && !endpoint.search && !endpoint.hash, "deepseek.base_url");
   for (const [group, keys] of Object.entries({
     deepseek: ["context_window", "max_output_tokens", "timeout_ms"],
-    context: ["compact_after_tokens", "keep_recent_tokens", "summary_tokens", "snapshots", "image_tokens"],
+    context: ["compact_after_tokens", "keep_recent_tokens", "summary_tokens", "snapshots", "image_tokens", "image_batches"],
     terminal: ["menu_rows", "history_lines"],
   })) {
     for (const key of keys) {

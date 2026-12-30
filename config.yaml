@@ -13,8 +13,10 @@ context:
   compact_after_tokens: 48000
   keep_recent_tokens: 12000
   image_tokens: 1200
-  summary_tokens: 1600
+  summary_tokens: 4096
   snapshots: 8
+  # 主请求只附最近几批有图的消息，历史编号仍可通过 observation_read 取回原图。
+  image_batches: 2
 terminal:
   menu_rows: 6
   history_lines: 300

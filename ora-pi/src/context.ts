@@ -2,6 +2,21 @@ import { normalizeContext, type Message } from "@earendil-works/pi-ai";
 import type { Config } from "./config.ts";
 import type { Engine } from "./model.ts";
 
+// 多相机下，长对话反复附带旧图会占满请求体。只裁剪发给模型的副本，
+// 保留工具结果文本、时间戳、调用编号和本机快照，不改变历史的配对关系。
+export function recentImages(messages: Message[], batches: number) {
+  const result = messages.slice();
+  for (let i = result.length - 1; i >= 0; i--) {
+    const item = result[i];
+    if (item.role !== "user" && item.role !== "toolResult") continue;
+    if (typeof item.content === "string" || !item.content.some(p => p.type === "image")) continue;
+    if (--batches >= 0) continue;
+    const text = item.content.filter(p => p.type === "text");
+    result[i] = { ...item, content: text.length ? text : [{ type: "text", text: "历史图像已省略" }] };
+  }
+  return result;
+}
+
 // 估算仅用于决定何时触发 Pi 上下文整理。图像按张计，避免把 base64 当成普通文本。
 export function estimate(messages: Message[], imageTokens: number): number {
   let size = 0;
@@ -32,7 +47,9 @@ function summaryInput(messages: Message[]): string {
 export async function compact(
   messages: Message[], config: Config["context"], engine: Engine, signal: AbortSignal, force = false,
 ): Promise<Message[]> {
-  if (!messages.length || (!force && estimate(messages, config.image_tokens) < config.compact_after_tokens)) {
+  // 历史图像只在本地保存，按实际发出的图像批次计算预算。自动压缩前后不删除缓存快照。
+  const outgoing = recentImages(messages, config.image_batches);
+  if (!messages.length || (!force && estimate(outgoing, config.image_tokens) < config.compact_after_tokens)) {
     return messages;
   }
   // 自动压缩保留最近一段，包括整个最后工具批次。手动压缩只在空闲时执行，可压缩全部历史。
@@ -40,7 +57,7 @@ export async function compact(
   if (!force) {
     let retained = 0;
     while (cut > 0 && retained < config.keep_recent_tokens) {
-      retained += estimate([messages[--cut]], config.image_tokens);
+      retained += estimate([outgoing[--cut]], config.image_tokens);
     }
     while (cut > 0 && messages[cut]?.role === "toolResult") cut--;
   }

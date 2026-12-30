@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Profile } from "./profile.ts";
 import type { Engine } from "./model.ts";
 import { buildTools, instruction, normalizeReceipt, publicState, Snapshots, type Receipt } from "./tools.ts";
-import { compact, estimate } from "./context.ts";
+import { compact, estimate, recentImages } from "./context.ts";
 
 export type Output =
   | { kind: "info" | "delta" | "answer"; text: string }
@@ -37,7 +37,7 @@ export class Session {
   }
 
   get size() {
-    return estimate(this.history, this.config.context.image_tokens);
+    return estimate(recentImages(this.history, this.config.context.image_batches), this.config.context.image_tokens);
   }
 
   clear() {
@@ -74,14 +74,28 @@ export class Session {
       this.emit({ kind: "receipt", value });
     };
     let problem: string | undefined;
+    let deferSummary = false;
     // 直接进入 Pi 循环。无 Coding Session、通用资源加载器、动作审批器或自动纠错脚本。
     await runAgentLoop([instruction(text, frame)], { messages: [this.system, ...this.history], tools: this.tools }, {
       model: this.engine.model, reasoning: this.config.deepseek.reasoning,
-      toolExecution: "sequential", convertToLlm: messages => messages,
+      toolExecution: "sequential", convertToLlm: messages => recentImages(messages, this.config.context.image_batches),
       prepareRequest: async ({ context }) => {
         signal.throwIfAborted();
         const conversation = context.messages.slice(1);
-        const next = await compact(conversation, this.config.context, this.engine, signal);
+        let next = conversation;
+        if (!deferSummary) {
+          try {
+            next = await compact(conversation, this.config.context, this.engine, signal);
+          } catch (error) {
+            // 摘要失败不能直接截断工具循环。上下文仍有余量时保留原始历史，下一条用户指令再试。
+            signal.throwIfAborted();
+            const visible = recentImages(context.messages, this.config.context.image_batches);
+            const count = estimate(visible, this.config.context.image_tokens);
+            if (count + this.config.deepseek.max_output_tokens >= this.config.deepseek.context_window) throw error;
+            deferSummary = true;
+            this.emit({ kind: "info", text: "自动摘要未完成，本轮保留原对话继续。" });
+          }
+        }
         if (next !== conversation) {
           this.summaries++;
           this.emit({ kind: "info", text: "已自动压缩历史，保留当前指令与本体上下文。" });

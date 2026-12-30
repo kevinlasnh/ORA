@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { readConfig } from "../src/config.ts";
 import { type Receipt, Snapshots } from "../src/tools.ts";
-import { loadProfile } from "../src/profile.ts";
+import { configuredProfile, loadProfile } from "../src/profile.ts";
 import { Session, type Output } from "../src/loop.ts";
 import { credential, deepSeek } from "../src/model.ts";
 import { compact } from "../src/context.ts";
@@ -154,6 +154,44 @@ test("Pi 在长工具循环中自动压缩，不拆工具回执，失败时保�
   assert.deepEqual(s.history, history);
 });
 
+test("请求只带最近的图像批次，旧帧仍可回读，按实际图像量估算压缩阈值", async () => {
+  const robot = await loadProfile("reference");
+  let count = 0;
+  robot.set.capture = () => ({
+    timestamp_ms: ++count, state: { count }, local: "private-buffer",
+    images: { front: { type: "image", data: Buffer.from("pic" + count).toString("base64"), mimeType: "image/png" } },
+  });
+  const options = { ...cfg, context: { ...cfg.context, image_batches: 1, image_tokens: 10000, compact_after_tokens: 15000 } };
+  const mock = responder(() => "已读");
+  const s = new Session(robot, options, deepSeek(options, "sk-local", mock.fetch), () => {});
+  await s.prompt("第一帧", signal());
+  const first = s.frames.latestId!;
+  await s.prompt("第二帧", signal());
+  const wire = JSON.stringify(mock.requests[1].messages);
+  assert.equal(mock.requests.length, 2);
+  assert.doesNotMatch(wire, /private-buffer|cGljMQ==/);
+  assert.match(wire, /cGljMg==/);
+  assert.ok(wire.includes(first) && wire.includes("第一帧"));
+  assert.equal(s.frames.read(first)?.images?.front.data, "cGljMQ==");
+  assert.ok(s.size < options.context.compact_after_tokens);
+});
+
+test("自动摘要异常时只保留原历史，不重复执行动作，不丢失当前用户请求", async () => {
+  const profile = await loadProfile("reference");
+  const options = { ...cfg, context: { ...cfg.context, compact_after_tokens: 350, keep_recent_tokens: 50 } };
+  let attempts = 0, turns = 0;
+  const mock = responder(body => {
+    if (!body.tools) { attempts++; throw new Error("摘要异常"); }
+    return ++turns === 1 ? "原始历史".repeat(150) : turns === 2 ? [{ name: "label_set", args: { text: "甲" } }] : "完成";
+  });
+  const s = new Session(profile, options, deepSeek(options, "sk-local", mock.fetch), () => {});
+  await s.prompt("开始", signal());
+  await s.prompt("记录新读数", signal());
+  assert.equal(attempts, 1);
+  assert.equal(s.calls, 1);
+  assert.match(JSON.stringify(mock.requests.at(-1)!.messages), /原始历史.*记录新读数/);
+});
+
 test("每个本体有独立的 Card 与技能目录，支持空技能列表，正文只在预览或使用时读取", async t => {
   const root = mkdtempSync(join(tmpdir(), "ora-bodies-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -184,6 +222,27 @@ test("每个本体有独立的 Card 与技能目录，支持空技能列表，�
   assert.doesNotMatch(b.system, /arm-a|a-only|skill_load/);
   const empty = new Session(b, cfg, deepSeek(cfg, ""), () => {});
   assert.deepEqual(empty.tools.map(t => t.name), ["observation_capture", "observation_read"]);
+  // 外部本体只从显式目录加载。不会把运行配置送进 Card，也不能在静态检查时启动设备。
+  const second = join(root, "arm-c");
+  mkdirSync(join(second, "card"), { recursive: true });
+  mkdirSync(join(second, "tools"));
+  writeFileSync(join(second, "card", "ROBOT.md"), "独立本体");
+  writeFileSync(join(second, "config.yaml"), "value: hidden-config");
+  writeFileSync(join(second, "tools", "index.mts"),
+    "export function createTools({Type,tool}, config) {" +
+    " let status=0; return { start: async o=>{status=o.snapshots}, close: async()=>{status=-1}," +
+    " capture:()=>({timestamp_ms:1,state:status,local:config.value})," +
+    " tools:[tool({name:'ping',description:'测试',parameters:Type.Object({}),run:()=>({state_changed:false})})] }; }");
+  const selected = await configuredProfile("reference", second);
+  assert.equal(selected.name, "arm-c");
+  assert.doesNotMatch(selected.system, /hidden-config/);
+  assert.equal(selected.set.tools[0].name, "ping");
+  assert.equal((await selected.set.capture()).state, 0);
+  assert.equal((await selected.set.capture()).local, "hidden-config");
+  await selected.set.start!({ snapshots: cfg.context.snapshots });
+  assert.equal((await selected.set.capture()).state, cfg.context.snapshots);
+  await selected.set.close!();
+  assert.equal((await selected.set.capture()).state, -1);
 });
 
 test("入口沿用本机低档凭据，环境变量优先，损坏的凭据不能通过错误信息泄漏", t => {

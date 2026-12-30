@@ -6,9 +6,12 @@
 robots/<id>/
   card/ROBOT.md
   card/...
+  config.yaml
   tools/index.mts
   skills/<name>/SKILL.md
 ```
+
+仓库外的本体可以在自己的启动脚本里将 `ORA_ROBOT_DIR` 设置为本体文件夹的绝对路径，再执行本仓库的 `scripts/ora`。该目录会执行本地工具模块，请只选择自己信任的目录。可选的本体 `config.yaml` 只传给工具工厂，不自动加入模型上下文。
 
 ## Robot Card
 
@@ -18,7 +21,10 @@ robots/<id>/
 
 ## Robot Tools
 
-[工具集入口](reference/tools/index.mts) 导出 `createTools()`，返回 [ToolSet](../ora-pi/src/contract.ts)。创建与关闭允许异步操作。工厂只装配本体，连接、取数、动作与厂商协议都由本体工具实现。没有另一套公开的 Robot Interface。
+[工具集入口](reference/tools/index.mts) 导出 `createTools(toolkit, config)`，返回 [ToolSet](../ora-pi/src/contract.ts)。可直接使用注入的 `toolkit.Type`、`toolkit.tool` 和 `toolkit.failure`。无需本地依赖的工具可以省略两个参数。工厂只注册工具，连接、采集、动作与厂商协议均由本体工具实现。
+
+- 可选的 `start({ snapshots })` 只在打开交互终端时执行，负责申请资源。参数是框架保留的快照数量。启动成功后终端在本机预采一帧。静态检查也会创建工具集并调用 `close()`，请兼容尚未启动或启动失败时的清理。
+- 可选的 `setControl(active)` 支持操作者通过 `/manual` 和 `/resume` 交接。它只对终端开放。成功交接后清理原快照，接管时再次取样，已有对话保留。
 
 - `capture(signal)` 一次返回同一时刻的 `timestamp_ms`、可序列化的 `state`，以及可选的具名 `images` 和 `local`。在本体侧完成同步和时间戳对齐，框架不会把异步读数拼成假同步。
 - `images` 使用 Pi 的图像内容格式。相机名和图片按同一顺序发送。`local` 保存深度数组等仅供本机工具使用的可复制对象。框架会复制采集结果，连接句柄请留在工厂闭包内。

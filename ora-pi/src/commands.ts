@@ -27,6 +27,7 @@ export class ConsoleSession {
   private controller?: AbortController;
   private readonly queue: string[] = [];
   private closing = false;
+  private manual = false;
 
   constructor(session: Session, view: View) {
     this.view = view;
@@ -53,6 +54,7 @@ export class ConsoleSession {
         return skill.name + "\n" + skill.read();
       } },
       { name: "observe", argument: "编号", help: "采集新快照，或读取指定历史快照", idle: true, run: id => {
+        if (this.manual) return "手动控制期间请在窗口观察，输入 /resume 后重新采集。";
         if (id) {
           const frame = frames.read(id);
           if (!frame) throw new Error("快照不存在或已淘汰。");
@@ -70,8 +72,36 @@ export class ConsoleSession {
       { name: "stop", help: "取消当前请求并清空待发指令", run: () => this.cancel() },
       { name: "quit", help: "结束会话并退出", run: () => this.quit() },
     ];
+    if (profile.set.setControl) {
+      this.commands.splice(-2, 0,
+        { name: "manual", help: "把控制权交给操作员", idle: true, run: () => this.switchControl(false) },
+        { name: "resume", help: "重新接管并采集新快照", idle: true, run: () => this.switchControl(true) });
+    }
   }
 
+  private async switchControl(active: boolean) {
+    if (active !== this.manual) return active ? "当前已由 Agent 控制。" : "当前已经交给操作员。";
+    await this.job(async signal => {
+      await this.session.profile.set.setControl!(active);
+      this.manual = !active;
+      this.session.frames.clear();
+      this.view.print(active ? "Agent 已接管，重新采集。" : "已交给操作员。调整后输入 /resume。", "info");
+      if (active) await this.announceObservation(signal);
+    });
+  }
+
+  // 启动与接管仅展示一行摘要，避免完整传感器 JSON 把输入提示挤出终端。/observe 仍可查看详情。
+  private async announceObservation(signal: AbortSignal) {
+    const frame = publicState(await this.session.frames.capture(signal));
+    const names = frame.image_names.length ? " · " + frame.image_names.join(" · ") : "";
+    this.view.print("本地观测 " + frame.observation_id + names, "info");
+  }
+
+  warmup() {
+    return this.job(signal => this.announceObservation(signal));
+  }
+
+  get manualControl() { return this.manual; }
   get busy() { return !!this.controller; }
   get waiting() { return this.queue.length; }
 
@@ -90,7 +120,7 @@ export class ConsoleSession {
       "本体 " + s.profile.name + " · " + s.tools.length + " 个工具 · " + s.profile.skills.size + " 个技能",
       "模型 " + s.engine.model.id + " · " + s.config.deepseek.reasoning
         + (s.engine.ready ? " · 已配置密钥" : " · 未配置 DEEPSEEK_LOW_API_KEY"),
-      "当前快照 " + (s.frames.latestId ?? "无") + " · " + (this.busy ? "执行中" : "空闲") + " · 等待 " + this.waiting,
+      "当前快照 " + (s.frames.latestId ?? "无") + " · " + (this.manual ? "人工控制" : this.busy ? "执行中" : "空闲") + " · 等待 " + this.waiting,
       "对话约 " + s.size + " tokens · 压缩 " + s.summaries + " 次",
       "工具回执 " + s.calls + " 次 · 取消 " + s.cancelled + " 次 · 失败 " + s.errors + " 次 · 失败率（排除取消）" + ratio,
       ...Array.from(s.failures, ([key, count]) => "  " + key + " × " + count),
@@ -126,6 +156,7 @@ export class ConsoleSession {
   }
 
   private ask(text: string) {
+    if (this.manual) return this.view.print("当前由操作员控制，请先输入 /resume。", "warn");
     this.view.print(text, "user");
     return this.job(signal => this.session.prompt(text, signal));
   }
