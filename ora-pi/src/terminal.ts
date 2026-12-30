@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import {
   Container, Editor, Markdown, matchesKey, ProcessTerminal, stripTerminalSequences, Text,
   TuiMainScreen, truncateToWidth, type Component, type MarkdownTheme, type Terminal,
@@ -6,7 +7,7 @@ import { ConsoleSession, type Tone } from "./commands.ts";
 import { version, type Config } from "./config.ts";
 import { Session, type Output } from "./loop.ts";
 import type { Profile } from "./profile.ts";
-import type { Engine } from "./model.ts";
+import type { Engine, ModelResponse } from "./model.ts";
 
 const paint = (code: string) => (s: string) => process.env.NO_COLOR !== undefined ? s : "\x1b[" + code + "m" + s + "\x1b[0m";
 const aqua = paint("36"), title = paint("1;36"), dim = paint("90"), strong = paint("1");
@@ -25,8 +26,18 @@ export function printable(text: string) {
     .replace(/\bsk-[\w-]{8,}/g, "[已隐藏]").replace(/(DEEPSEEK_LOW_API_KEY\s*=\s*)\S+/gi, "$1[已隐藏]");
 }
 
+type Log = (kind: string, text: string, response?: ModelResponse) => void;
+
+// 每行都是独立的 JSON。保留原有 time/kind/text，响应字段放在顶层，方便按 ID 查找和汇总。
+export function sessionLog(filename: string): Log {
+  return (kind, text, response) => {
+    const line = { time: new Date().toISOString(), kind, text, ...response };
+    appendFileSync(filename, JSON.stringify(line) + "\n", { mode: 0o600 });
+  };
+}
+
 export function launchTerminal(profile: Profile, config: Config, engine: Engine,
-  log: (event: string, message: string) => void, terminal: Terminal = new ProcessTerminal()) {
+  log: Log, terminal: Terminal = new ProcessTerminal()) {
   const ui = new TuiMainScreen(terminal, true);
   const feed = new Container();
   const input = new Container();
@@ -72,6 +83,15 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   }
   function onEvent(event: Output) {
     if (event.kind === "info") return print(event.text, "info");
+    if (event.kind === "model_response") {
+      // 服务端标识和工具编号同样来自外部，逐字段脱敏。明细只写日志，避免刷屏打断正文渲染。
+      const r = event.value;
+      return log(event.kind, r.purpose === "agent" ? "模型请求" : "历史压缩", {
+        ...r, response_id: r.response_id && safeText(r.response_id),
+        response_model: r.response_model && safeText(r.response_model),
+        tool_call_ids: r.tool_call_ids.map(safeText),
+      });
+    }
     if (event.kind === "tool") {
       return print(event.name + "  " + JSON.stringify(event.args), "info");
     }

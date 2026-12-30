@@ -50,6 +50,7 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   const [first, afterTools] = mock.requests;
   assert.equal(first.model, cfg.deepseek.model);
   assert.equal(first.stream, true);
+  assert.equal(first.stream_options.include_usage, true);
   assert.equal(first.model, "deepseek-flash");
   assert.equal(first.max_tokens, 16384);
   assert.equal(first.thinking.type, "enabled");
@@ -90,10 +91,18 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   assert.equal(mock.requests[2].max_tokens, cfg.context.summary_tokens);
   assert.doesNotMatch(JSON.stringify(mock.requests[2]), /sensors\.md|base64|LOCAL_DEPTH_BUFFER|fixture-internal/);
   await session.prompt("继续", signal());
+  const responses = events.filter(e => e.kind === "model_response").map(e => e.value);
+  assert.deepEqual(responses.map(r => [r.purpose, r.response_id, r.total_tokens, r.stop_reason]), [
+    ["agent", "res-1", 101, "toolUse"], ["agent", "res-2", 102, "stop"],
+    ["compact", "res-3", 103, "stop"], ["agent", "res-4", 104, "stop"],
+  ]);
+  assert.deepEqual(responses[0].tool_call_ids, records.map(r => r.call_id));
+  assert.doesNotMatch(JSON.stringify(mock.requests), /res-1|model_response|total_tokens/);
   assert.deepEqual(mock.requests[3].messages[0], first.messages[0]);
   assert.deepEqual(mock.requests[3].tools, first.tools);
   assert.match(JSON.stringify(mock.requests[3].messages), /历史已整理/);
   session.clear();
+  assert.equal(session.usage.total, 410);
   assert.equal(session.history.length, 0);
   assert.equal(session.frames.latestId, undefined);
   assert.equal(session.system.content, robot.system);
@@ -142,6 +151,8 @@ test("Pi 在长工具循环中自动压缩，不拆工具回执，失败时保�
   await s.prompt("第一个任务", signal());
   await s.prompt("新指令", signal());
   assert.ok(s.summaries >= 1);
+  assert.equal(s.usage.requests, mock.requests.length);
+  assert.equal(s.usage.missing, 0);
   const last = mock.requests.at(-1)!;
   assert.match(JSON.stringify(last.messages), /新指令/);
   assert.deepEqual(last.messages[0], mock.requests[0].messages[0]);
@@ -188,6 +199,8 @@ test("自动摘要异常时只保留原历史，不重复执行动作，不丢�
   await s.prompt("开始", signal());
   await s.prompt("记录新读数", signal());
   assert.equal(attempts, 1);
+  assert.equal(s.usage.requests, mock.requests.length);
+  assert.equal(s.usage.missing, 1);
   assert.equal(s.calls, 1);
   assert.match(JSON.stringify(mock.requests.at(-1)!.messages), /原始历史.*记录新读数/);
 });
@@ -300,6 +313,9 @@ test("动作成功后网络中断，下次指令能看到原回执，不自动�
   });
   const s = new Session(profile, cfg, deepSeek(cfg, "local", mock.fetch), () => {});
   await assert.rejects(s.prompt("执行一次", signal()));
+  assert.deepEqual(s.usage.last, { purpose: "agent", response_id: null, response_model: null,
+    total_tokens: null, stop_reason: "error", tool_call_ids: [] });
+  assert.equal(s.usage.total, 101);
   assert.equal(mock.requests.length, 2);
   assert.equal(s.calls, 1);
   assert.equal(s.history.at(-1)?.role, "toolResult");

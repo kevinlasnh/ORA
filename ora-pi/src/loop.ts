@@ -2,13 +2,14 @@ import { runAgentLoop, type AgentTool } from "@earendil-works/pi-agent-core";
 import { toToolDeclaration, type Message, type SystemMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { Config } from "./config.ts";
 import type { Profile } from "./profile.ts";
-import type { Engine } from "./model.ts";
+import { responseTracker, type Engine, type ModelResponse } from "./model.ts";
 import { buildTools, instruction, normalizeReceipt, publicState, Snapshots, type Receipt } from "./tools.ts";
 import { compact, estimate, recentImages } from "./context.ts";
 
 export type Output =
   | { kind: "info" | "delta" | "answer"; text: string }
   | { kind: "tool"; name: string; args: unknown }
+  | { kind: "model_response"; value: ModelResponse }
   | { kind: "receipt"; value: Receipt };
 
 export class Session {
@@ -25,6 +26,16 @@ export class Session {
   cancelled = 0;
   readonly failures = new Map<string, number>();
   summaries = 0;
+  readonly usage = { requests: 0, total: 0, missing: 0, last: null as ModelResponse | null };
+
+  // 请求数与工具回执数分别统计。/clear 只清对话，本次启动的用量仍与整份日志对应。
+  private recordResponse = (value: ModelResponse) => {
+    this.usage.requests++;
+    if (value.total_tokens === null) this.usage.missing++;
+    else this.usage.total += value.total_tokens;
+    this.usage.last = value;
+    this.emit({ kind: "model_response", value });
+  };
 
   constructor(profile: Profile, config: Config, engine: Engine, emit: (event: Output) => void) {
     this.profile = profile;
@@ -48,7 +59,7 @@ export class Session {
   async compress(signal: AbortSignal) {
     if (!this.history.length) return "尚无对话记录可压缩。";
     this.requireModel();
-    this.history = await compact(this.history, this.config.context, this.engine, signal, true);
+    this.history = await compact(this.history, this.config.context, this.engine, signal, true, this.recordResponse);
     this.summaries++;
     return "已压缩对话，Robot Card 与工具定义完整保留。";
   }
@@ -75,9 +86,11 @@ export class Session {
     };
     let problem: string | undefined;
     let deferSummary = false;
+    const tracker = responseTracker("agent");
     // 直接进入 Pi 循环。无 Coding Session、通用资源加载器、动作审批器或自动纠错脚本。
     await runAgentLoop([instruction(text, frame)], { messages: [this.system, ...this.history], tools: this.tools }, {
       model: this.engine.model, reasoning: this.config.deepseek.reasoning,
+      onProviderStreamEvent: tracker.observe,
       toolExecution: "sequential", convertToLlm: messages => recentImages(messages, this.config.context.image_batches),
       prepareRequest: async ({ context }) => {
         signal.throwIfAborted();
@@ -85,7 +98,7 @@ export class Session {
         let next = conversation;
         if (!deferSummary) {
           try {
-            next = await compact(conversation, this.config.context, this.engine, signal);
+            next = await compact(conversation, this.config.context, this.engine, signal, false, this.recordResponse);
           } catch (error) {
             // 摘要失败不能直接截断工具循环。上下文仍有余量时保留原始历史，下一条用户指令再试。
             signal.throwIfAborted();
@@ -132,6 +145,8 @@ export class Session {
       if (event.type !== "message_end") return;
       if (event.message.role === "toolResult") record(event.message);
       if (event.message.role === "assistant") {
+        // 此时已收到流最后一块，且尚未执行该响应中的任何工具。没有正文的工具轮也会到这里。
+        this.recordResponse(tracker.finish(event.message));
         const text = event.message.content.map(p => p.type === "text" ? p.text : "").join("");
         if (text) this.emit({ kind: "answer", text });
       }

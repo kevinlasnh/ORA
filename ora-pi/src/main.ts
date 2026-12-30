@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readConfig, root, version } from "./config.ts";
 
@@ -38,13 +38,11 @@ async function main(args: string[]) {
       return;
     }
 
-    const { launchTerminal } = await import("./terminal.ts");
+    const { launchTerminal, sessionLog } = await import("./terminal.ts");
     const directory = resolve(root, config.terminal.log_directory);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const filename = join(directory, "ora-" + new Date().toISOString().replaceAll(":", "-") + "-" + process.pid + ".log");
-    const log = (kind: string, text: string) => {
-      appendFileSync(filename, JSON.stringify({ time: new Date().toISOString(), kind, text }) + "\n", { mode: 0o600 });
-    };
+    const log = sessionLog(filename);
     log("start", profile.name + " · " + engine.model.id + " / " + config.deepseek.reasoning);
     if (profile.set.start) {
       console.log("正在启动 " + profile.name + " …");

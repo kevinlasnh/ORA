@@ -1,6 +1,6 @@
 import { normalizeContext, type Message } from "@earendil-works/pi-ai";
 import type { Config } from "./config.ts";
-import type { Engine } from "./model.ts";
+import { responseTracker, type Engine, type ModelResponse } from "./model.ts";
 
 // 多相机下，长对话反复附带旧图会占满请求体。只裁剪发给模型的副本，
 // 保留工具结果文本、时间戳、调用编号和本机快照，不改变历史的配对关系。
@@ -46,6 +46,7 @@ function summaryInput(messages: Message[]): string {
 /** 在 Pi prepareRequest 钩子与手动 /compact 共用。只处理本次会话的对话区，系统前缀完全不进入压缩器。 */
 export async function compact(
   messages: Message[], config: Config["context"], engine: Engine, signal: AbortSignal, force = false,
+  record?: (response: ModelResponse) => void,
 ): Promise<Message[]> {
   // 历史图像只在本地保存，按实际发出的图像批次计算预算。自动压缩前后不删除缓存快照。
   const outgoing = recentImages(messages, config.image_batches);
@@ -75,8 +76,13 @@ export async function compact(
     messages: [{ role: "user", timestamp: Date.now(), content: summaryInput(earlier) }],
   });
   // 只在完整摘要成功后替换历史。网络错误、截断和取消都不破坏原会话。
-  const stream = await engine.stream(engine.model, transcript, { signal, maxTokens: config.summary_tokens });
+  // 摘要独立调用 SDK，绕过主循环。先记录已收到的用量，再判断摘要是否可用。
+  const tracker = responseTracker("compact");
+  const stream = await engine.stream(engine.model, transcript, {
+    signal, maxTokens: config.summary_tokens, onProviderStreamEvent: tracker.observe,
+  });
   const response = await stream.result();
+  record?.(tracker.finish(response));
   signal.throwIfAborted();
   const text = response.content.map(p => p.type === "text" ? p.text : "").join("").trim();
   if (response.stopReason !== "stop" || !text) throw new Error(response.errorMessage || "摘要未完整生成，保留原记录");

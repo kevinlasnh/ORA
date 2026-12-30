@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadProfile } from "../src/profile.ts";
 import { readConfig } from "../src/config.ts";
 import { deepSeek } from "../src/model.ts";
-import { launchTerminal, printable } from "../src/terminal.ts";
+import { launchTerminal, printable, sessionLog } from "../src/terminal.ts";
 import { Screen, tick, responder } from "./fixtures.ts";
 
 const cfg = readConfig(undefined, {});
@@ -129,17 +132,58 @@ test("取消模型请求同时清空队列，下一轮能正常执行，手动�
   assert.match(logs.at(-1)!, /执行中/);
   terminal.input("\x1b");
   await running;
+  assert.equal(app.session.usage.last?.stop_reason, "aborted");
+  assert.equal(app.session.usage.last?.total_tokens, null);
   assert.equal(app.commands.waiting, 0);
   assert.equal(mock.requests.length, 1);
   await app.commands.submit("继续");
   await app.commands.submit("/compact");
   assert.equal(app.session.summaries, 1);
   assert.equal(mock.requests.length, 3);
+  assert.equal(app.session.usage.total, 205);
+  assert.equal(app.session.usage.missing, 1);
   assert.match(logs.join("\n"), /收到/);
   terminal.input("\x04");
   await app.done;
   assert.ok(terminal.stopped);
   assert.ok(!printable("DEEPSEEK_LOW_API_KEY=example\x1b[31m").includes("example"));
+});
+
+test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半途断流，保留脱敏与日志权限", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "ora-log-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "session.log");
+  const chunk = (id: string, finish: boolean, total?: number) => ({
+    id, model: "returned-model", choices: [{ index: 0, finish_reason: finish ? "stop" : null,
+      delta: finish ? {} : { role: "assistant", reasoning_content: "private-reasoning", content: "收到" } }],
+    // 故意让分项和总量不同。如果误用 Pi 重算值或把多块用量相加，读回断言应失败。
+    usage: total === undefined ? null : { prompt_tokens: 10, completion_tokens: 6, total_tokens: total },
+  });
+  const replies = [
+    [chunk("r1", false, 3), chunk("r1", true, 42)],
+    [chunk("r2", false), chunk("r2", true, 0)],
+    [chunk("r3", false), chunk("r3", true)],
+    [chunk("r4-fixture-secret", false)],
+  ];
+  const engine = deepSeek(cfg, "fixture-secret", async () => new Response(
+    replies.shift()!.map(value => "data: " + JSON.stringify(value) + "\n\n").join("") + "data: [DONE]\n\n",
+    { headers: { "Content-Type": "text/event-stream" } }));
+  const app = launchTerminal(await loadProfile("reference"), cfg, engine, sessionLog(path), new Screen());
+  try {
+    for (const input of ["第一条", "/compact", "第二条", "第三条", "/clear", "/status"]) await app.commands.submit(input);
+    const raw = readFileSync(path, "utf8");
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.doesNotMatch(raw, /private-reasoning|fixture-secret/);
+    const rows = raw.trim().split("\n").map(line => JSON.parse(line));
+    const records = rows.filter(row => row.kind === "model_response");
+    assert.deepEqual(records.map(r => [r.response_id, r.total_tokens, r.purpose, r.stop_reason]), [
+      ["r1", 42, "agent", "stop"], ["r2", 0, "compact", "stop"],
+      ["r3", null, "agent", "stop"], ["r4-[已隐藏]", null, "agent", "error"],
+    ]);
+    assert.ok(records.every(r => r.response_model === "returned-model"));
+    assert.match(rows.at(-1).text, /模型请求 4 次 · 已知用量 42 tokens · 用量缺失 2 次/);
+    assert.match(rows.at(-1).text, /最近响应 ID r4-\[已隐藏\] · 用量未返回/);
+  } finally { app.commands.quit(); await app.done; }
 });
 
 test("正常排队时按指令刷新快照，Ctrl+C 优先清输入再退出", async () => {

@@ -12,6 +12,7 @@ export type RequestBody = {
   reasoning_effort: string;
   max_tokens: number;
   stream: boolean;
+  stream_options: { include_usage: boolean };
 };
 
 // 真实 Pi 客户端生成请求，只在 fetch 边界回放 DeepSeek 的分块数据。
@@ -26,6 +27,8 @@ export function responder(next: (body: RequestBody, signal?: AbortSignal | null)
     const events: object[] = [];
     function chunk(delta: object, finish_reason: string | null = null) {
       events.push({ id: "res-" + requests.length, object: "chat.completion.chunk", model: body.model,
+        // DeepSeek 在含结束原因的最后一个分块返回整次用量。每轮用量不同，便于发现串轮和重复计数。
+        usage: finish_reason ? { prompt_tokens: 100, completion_tokens: requests.length, total_tokens: 100 + requests.length } : null,
         choices: [{ index: 0, delta, finish_reason }] });
     }
     chunk({ role: "assistant", reasoning_content: "fixture-internal" });

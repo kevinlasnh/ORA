@@ -39,7 +39,7 @@ export class ConsoleSession {
     // 菜单、帮助、补全和实际执行全部读取这里。没有后端实现就不登记命令。
     this.commands = [
       { name: "help", help: "查看命令和快捷键", run: () => this.help() },
-      { name: "status", help: "模型、快照、压缩和工具错误计数", run: () => this.status() },
+      { name: "status", help: "模型、响应 ID、用量、快照、压缩和工具错误计数", run: () => this.status() },
       { name: "card", help: "查看完整常驻本体资料", run: () => profile.card },
       { name: "tools", argument: "名称", choices: toolEntries, help: "列出工具或查看参数", run: name => {
         if (!name) return list(toolEntries);
@@ -115,11 +115,15 @@ export class ConsoleSession {
   status() {
     const s = this.session;
     const completed = s.calls - s.cancelled;
+    const { requests, total, missing, last } = s.usage;
     const ratio = completed ? (s.errors / completed * 100).toFixed(1) + "%" : "暂无样本";
     return [
       "本体 " + s.profile.name + " · " + s.tools.length + " 个工具 · " + s.profile.skills.size + " 个技能",
       "模型 " + s.engine.model.id + " · " + s.config.deepseek.reasoning
         + (s.engine.ready ? " · 已配置密钥" : " · 未配置 DEEPSEEK_LOW_API_KEY"),
+      "模型请求 " + requests + " 次 · 已知用量 " + total + " tokens · 用量缺失 " + missing + " 次",
+      ...(last ? ["最近响应 ID " + (last.response_id ?? "未返回") + " · "
+        + (last.total_tokens === null ? "用量未返回" : last.total_tokens + " tokens")] : []),
       "当前快照 " + (s.frames.latestId ?? "无") + " · " + (this.manual ? "人工控制" : this.busy ? "执行中" : "空闲") + " · 等待 " + this.waiting,
       "对话约 " + s.size + " tokens · 压缩 " + s.summaries + " 次",
       "工具回执 " + s.calls + " 次 · 取消 " + s.cancelled + " 次 · 失败 " + s.errors + " 次 · 失败率（排除取消）" + ratio,
