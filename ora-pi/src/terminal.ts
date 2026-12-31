@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import {
   Container, Editor, Markdown, matchesKey, ProcessTerminal, stripTerminalSequences, Text,
-  TuiMainScreen, truncateToWidth, type Component, type MarkdownTheme, type Terminal,
+  TuiMainScreen, truncateToWidth, visibleWidth, type Component, type MarkdownTheme, type Terminal,
 } from "@earendil-works/pi-tui";
 import { ConsoleSession, type Tone } from "./commands.ts";
 import { version, type Config } from "./config.ts";
@@ -16,7 +16,36 @@ const markdown: MarkdownTheme = {
   code: aqua, codeBlock: aqua, codeBlockBorder: dim, link: aqua, linkUrl: dim,
   quote: dim, quoteBorder: dim, listBullet: aqua, hr: dim,
 };
-const prefix: Record<Tone, string> = { user: title("› "), warn: paint("33")("! "), info: aqua("· "), plain: "" };
+const highlight = paint("1;38;5;231;48;5;24");
+const spinner = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+
+// 沿用 ORA 原像素臂和动效。按启动标志的 40 × 9 网格把上下两行合成半块字符。
+// 前臂末端与青色夹爪在同一行相接，用上半块的底色画下半块，禁色时改用整块。
+function logo() {
+  const teal = paint("38;5;30");
+  const claw = process.env.NO_COLOR === undefined
+    ? teal("▄") + paint("48;5;30")("▀▀") + teal("▄") : "▄██▄";
+  const arm = ["▄█▀▀█▄", "▀█▄▄█▀▀▀▀██", "  ██    " + claw, " ▄██▄   " + teal("█  █"), "▀▀▀▀▀▀"];
+  const letters = [
+    "▄█▀▀▀█▄  ██▀▀▀█▄   ▄█▀█▄",
+    "██   ██  ██   ██  ██   ██",
+    "██   ██  ██▀██▀   ██▄▄▄██",
+    "██   ██  ██  ▀█▄  ██   ██",
+    " ▀▀▀▀▀   ▀▀   ▀▀  ▀▀   ▀▀",
+  ];
+  const full = arm.map((row, i) => row + " ".repeat(15 - visibleWidth(row)) + letters[i]);
+  const caption = "Open Robot-Use Agents";
+  const armWidth = Math.max(...arm.map(visibleWidth));
+  const size = Math.max(...full.map(visibleWidth));
+  full.push(dim(" ".repeat(Math.floor((size - caption.length) / 2)) + caption));
+  return (width: number, rows: number) => {
+    // 窄屏保留整只机械臂和缩写，短屏优先给编辑器和快捷键留出位置。
+    if (rows < 14 || width < armWidth) return [];
+    const art = width >= size ? full : arm;
+    const margin = width > (art === full ? size : armWidth) ? " " : "";
+    return art.map(row => margin + row);
+  };
+}
 
 // 模型输出、工具文本和用户输入可能包含终端控制序列。显示和写 .log 前统一清理。
 export function printable(text: string) {
@@ -39,11 +68,15 @@ export function sessionLog(filename: string): Log {
 export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   log: Log, terminal: Terminal = new ProcessTerminal()) {
   const ui = new TuiMainScreen(terminal, true);
+  const mark = logo();
+  const prefix = { warn: paint("33")("! "), info: aqua("· "), plain: "" };
   const feed = new Container();
   const input = new Container();
   let editor: Editor;
   let draft: Markdown | undefined;
   let answer = "";
+  let animation: ReturnType<typeof setInterval> | undefined;
+  let frame = 0;
   let closed = false;
   let finish!: () => void;
   const done = new Promise<void>(resolve => { finish = resolve; });
@@ -51,8 +84,16 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   const session = new Session(profile, config, engine, onEvent);
   const commands = new ConsoleSession(session, {
     print, status() {
+      // 仅在执行期间刷新输入框。工具回执和状态更新可能多次触发 status，不能叠加计时器。
+      if (commands.busy && !closed && !animation) {
+        animation = setInterval(() => {
+          frame = (frame + 1) % spinner.length;
+          ui.requestRender();
+        }, config.terminal.spinner_ms);
+      }
       // 流中断时可能没有最终正文，丢弃未完成的渲染引用，避免下一轮覆盖前一轮的内容。
       if (!commands.busy) {
+        stopAnimation();
         draft = undefined;
         answer = "";
       }
@@ -66,10 +107,17 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     quit() {
       if (closed) return;
       closed = true;
+      stopAnimation();
       ui.stop();
       finish();
     },
   });
+
+  function stopAnimation() {
+    clearInterval(animation);
+    animation = undefined;
+    frame = 0;
+  }
 
   function append(component: Component) {
     feed.addChild(component);
@@ -79,6 +127,8 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   function print(text: string, tone: Tone = "plain") {
     const safe = safeText(text);
     log(tone, safe);
+    // Pi 按终端列宽换行并补齐空格。只给正文整行着色，上下各留两行，不把样式写入日志。
+    if (tone === "user") return append(new Text("❯ " + safe, 1, 2, row => row.trim() ? highlight(row) : row));
     append(new Text(prefix[tone] + safe, 1, 0));
   }
   function onEvent(event: Output) {
@@ -116,9 +166,19 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     ui.requestRender();
   }
 
+  class PromptEditor extends Editor {
+    // 只借用编辑器顶边，不改变输入行数、候选菜单位置或中文输入法的光标坐标。
+    protected override renderTopBorder(width: number, hidden: number) {
+      if (!animation) return super.renderTopBorder(width, hidden);
+      const state = commands.waiting ? "切换指令" : "执行中";
+      const label = truncateToWidth(" " + spinner[frame] + " " + state + " ", width, "");
+      return title(label) + super.renderTopBorder(width - visibleWidth(label), hidden);
+    }
+  }
+
   function mountEditor() {
     input.clear();
-    editor = new Editor(ui, {
+    editor = new PromptEditor(ui, {
       borderColor: aqua,
       selectList: { selectedPrefix: title, selectedText: title, description: dim, scrollInfo: dim, noMatch: dim },
     }, { paddingX: 1, autocompleteMaxVisible: config.terminal.menu_rows });
@@ -137,13 +197,13 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     render(width) {
       const name = " ORA  " + version + "    " + profile.name;
       const details = "   ·   " + engine.model.id + " / " + config.deepseek.reasoning;
-      return [title(truncateToWidth(name + details, width))];
+      return [...mark(width, terminal.rows), title(truncateToWidth(name + details, width))];
     },
   };
   const status: Component = {
     invalidate() {},
     render(width) {
-      const left = commands.busy ? "执行中 · Esc 取消" + (commands.waiting ? " · 排队 " + commands.waiting : "")
+      const left = commands.busy ? "Enter 插入新指令 · Esc 取消"
         : commands.manualControl ? "操作员控制 · /resume 接管" : engine.ready ? "就绪" : "未配置 DEEPSEEK_LOW_API_KEY";
       const right = "   /help 帮助   /quit 退出   ·   工具 " + session.calls + " 次，失败 " + session.errors + " 次";
       return [dim(truncateToWidth(" " + left + right, width))];

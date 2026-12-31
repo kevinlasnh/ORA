@@ -5,19 +5,20 @@ deepseek:
   base_url: https://api.deepseek.com
   model: deepseek-flash
   reasoning: low
-  context_window: 1048576
+  context_window: 500000
   max_output_tokens: 16384
   timeout_ms: 60000
 context:
-  # Pi 每次发请求前按估算量压缩旧消息，保留完整的工具调用与回执组。
-  compact_after_tokens: 48000
-  keep_recent_tokens: 12000
+  # 每次主请求前按含常驻前缀的用量判断。只整理历史，留出输出空间并保留最近的完整工具批次。
+  compact_after_tokens: 450000
+  keep_recent_tokens: 50000
   image_tokens: 1200
-  summary_tokens: 4096
+  summary_tokens: 16384
   snapshots: 8
   # 主请求只附最近几批有图的消息，历史编号仍可通过 observation_read 取回原图。
   image_batches: 2
 terminal:
+  spinner_ms: 90
   menu_rows: 6
   history_lines: 300
   log_directory: outputs/logs

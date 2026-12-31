@@ -24,7 +24,7 @@ export interface Config {
     snapshots: number;
     image_batches: number;
   };
-  terminal: { menu_rows: number; history_lines: number; log_directory: string };
+  terminal: { spinner_ms: number; menu_rows: number; history_lines: number; log_directory: string };
 }
 
 export function readConfig(path = join(root, "config.yaml"), env: NodeJS.ProcessEnv = process.env): Config {
@@ -46,7 +46,7 @@ export function readConfig(path = join(root, "config.yaml"), env: NodeJS.Process
   for (const [group, keys] of Object.entries({
     deepseek: ["context_window", "max_output_tokens", "timeout_ms"],
     context: ["compact_after_tokens", "keep_recent_tokens", "summary_tokens", "snapshots", "image_tokens", "image_batches"],
-    terminal: ["menu_rows", "history_lines"],
+    terminal: ["spinner_ms", "menu_rows", "history_lines"],
   })) {
     for (const key of keys) {
       const value = cfg[group]?.[key];
@@ -55,6 +55,11 @@ export function readConfig(path = join(root, "config.yaml"), env: NodeJS.Process
   }
   requireField(cfg.context.keep_recent_tokens + cfg.context.summary_tokens < cfg.context.compact_after_tokens,
     "context.keep_recent_tokens + context.summary_tokens 必须小于 context.compact_after_tokens");
+  // 到达自动摘要阈值时，仍应有余量完成一次正常输出。摘要使用同一个模型的输出上限。
+  requireField(cfg.context.compact_after_tokens + cfg.deepseek.max_output_tokens <= cfg.deepseek.context_window,
+    "context.compact_after_tokens 与 deepseek.max_output_tokens 之和不能超过 deepseek.context_window");
+  requireField(cfg.context.summary_tokens <= cfg.deepseek.max_output_tokens,
+    "context.summary_tokens 不能超过 deepseek.max_output_tokens");
   requireField(typeof cfg.terminal.log_directory === "string" && cfg.terminal.log_directory.trim(),
     "terminal.log_directory");
   return cfg;

@@ -88,7 +88,8 @@ export function deepSeek(config: Config, apiKey = credential(), fetch?: typeof g
       return stream(model, context, {
         apiKey, fetch, signal: options?.signal, maxTokens: options?.maxTokens ?? cfg.max_output_tokens,
         onProviderStreamEvent: options?.onProviderStreamEvent,
-        timeoutMs: cfg.timeout_ms, maxRetries: 0, reasoningEffort: cfg.reasoning,
+        // Pi 主循环显式传入配置的推理档位。独立摘要没有推理档位，避免思考占满正文预算。
+        timeoutMs: cfg.timeout_ms, maxRetries: 0, reasoningEffort: options?.reasoning,
       });
     },
   };

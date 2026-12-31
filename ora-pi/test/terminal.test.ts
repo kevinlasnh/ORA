@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripTerminalSequences, TuiMainScreen, visibleWidth } from "@earendil-works/pi-tui";
 import { loadProfile } from "../src/profile.ts";
 import { readConfig } from "../src/config.ts";
 import { deepSeek } from "../src/model.ts";
@@ -10,6 +11,78 @@ import { launchTerminal, printable, sessionLog } from "../src/terminal.ts";
 import { Screen, tick, responder } from "./fixtures.ts";
 
 const cfg = readConfig(undefined, {});
+
+test("启动标志自适应宽窄屏，用户输入整行高亮并留白，输入框顶边只在执行期间播放动效", async t => {
+  // 取 Pi 实际排版后的整帧，避开不同终端的增量重绘序列。只推进动画时钟，不依赖机器速度。
+  const start = t.mock.method(TuiMainScreen.prototype, "start");
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const noColor = process.env.NO_COLOR;
+  delete process.env.NO_COLOR;
+  t.after(() => {
+    if (noColor === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = noColor;
+  });
+  const screen = new Screen();
+  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, ""), () => {}, screen);
+  const ui = start.mock.calls[0].this as TuiMainScreen;
+  const render = (width = screen.columns) => ui.render(width);
+  const clean = () => render().map(row => stripTerminalSequences(row).trim());
+  const border = () => clean().find(row => row.includes("执行中") && row.includes("─"));
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  t.mock.method(app.session, "prompt", () => hold);
+  t.after(() => { finish(); app.commands.quit(); });
+  assert.match(render()[2], /48;5;30m/);
+  assert.ok(clean().includes("Open Robot-Use Agents"));
+  assert.ok(render(38)[0].includes("▄█▀▀█▄"));
+  screen.rows = 12;
+  assert.ok(render(38)[0].includes("ORA"));
+  screen.rows = 25;
+  assert.equal(border(), undefined);
+  const running = app.commands.submit("第一行\n第二行");
+  const body = clean();
+  const first = body.indexOf("❯ 第一行");
+  assert.deepEqual(body.slice(first - 2, first + 4), ["", "", "❯ 第一行", "第二行", "", ""]);
+  for (const row of render().slice(first, first + 2)) {
+    assert.match(row, /48;5;24m/);
+    assert.equal(visibleWidth(row), screen.columns);
+  }
+  for (const width of [12, 38, 40, 41, 80]) assert.ok(render(width).every(row => visibleWidth(row) <= width));
+  const initial = border();
+  assert.ok(initial);
+  t.mock.timers.tick(cfg.terminal.spinner_ms);
+  assert.ok(border() && border() !== initial);
+  // 编辑器发生内部滚动时，动画和 Pi 的上滚行数必须仍在同一行，紧贴首个可见的输入行。
+  screen.input("\x1b[200~" + Array.from({ length: 10 }, (_, i) => "草稿" + i).join("\n") + "\x1b[201~");
+  const tail = clean().slice(-screen.rows);
+  const top = tail.findIndex(row => row.includes("执行中"));
+  assert.match(tail[top], /^. 执行中 .*↑ 3 more/);
+  assert.equal(tail[top + 1], "草稿3");
+  finish();
+  await running;
+  assert.equal(border(), undefined);
+  await app.commands.submit("/clear");
+  assert.ok(!clean().includes("❯ 第一行"));
+  assert.ok(!clean().some(row => row.includes("草稿")));
+});
+
+test("NO_COLOR 下启动标志和用户消息保留图形与缩进，不输出颜色控制符", async t => {
+  const start = t.mock.method(TuiMainScreen.prototype, "start");
+  const noColor = process.env.NO_COLOR;
+  process.env.NO_COLOR = "1";
+  t.after(() => {
+    if (noColor === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = noColor;
+  });
+  const screen = new Screen();
+  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, ""), () => {}, screen);
+  t.after(() => app.commands.quit());
+  screen.submit("/status");
+  const rows = (start.mock.calls[0].this as TuiMainScreen).render(screen.columns);
+  assert.ok(rows[2].includes("▄██▄"));
+  assert.doesNotMatch(rows.slice(0, 7).join(""), /\x1b/);
+  assert.equal(rows.find(row => row.includes("/status"))?.trim(), "❯ /status");
+});
 
 test("用 Pi 编辑器逐项操作斜杠菜单、参数补全、方向键、历史、粘贴、缩放和退出", async () => {
   const robot = await loadProfile("reference");
@@ -110,24 +183,50 @@ test("按本体能力显示控制权菜单，交还时清理快照，重新接�
   } finally { ui.commands.quit(); await ui.done; }
 });
 
-test("取消模型请求同时清空队列，下一轮能正常执行，手动压缩后可清空及退出", async () => {
-  const terminal = new Screen();
-  const logs: string[] = [];
-  let entered!: () => void;
-  const ready = new Promise<void>(resolve => { entered = resolve; });
+// 卡住第一轮请求，只有真实传播至 fetch 的中断信号才能结束等待，不靠固定延时猜测任务进度。
+function interruptedRequest() {
+  let entered!: (signal: AbortSignal) => void;
+  const ready = new Promise<AbortSignal>(resolve => { entered = resolve; });
   const mock = responder((_body, signal) => {
     if (mock.requests.length !== 1) return "收到";
     return new Promise((_, reject) => {
-      entered();
+      entered(signal!);
       signal!.addEventListener("abort", () => reject(new Error("已取消")), { once: true });
     });
   });
+  return { ready, mock };
+}
+
+for (const stop of ["Esc", "Ctrl+C", "/stop"]) {
+  test("接续前用 " + stop + " 同时取消新旧请求，不再启动下一次观测", async t => {
+    const terminal = new Screen();
+    const { ready, mock } = interruptedRequest();
+    const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
+      () => {}, terminal);
+    t.after(() => app.commands.quit());
+    const running = app.commands.submit("运行");
+    await ready;
+    terminal.submit("新指令");
+    assert.equal(app.commands.waiting, 1);
+    if (stop === "/stop") terminal.submit(stop);
+    else terminal.input(stop === "Esc" ? "\x1b" : "\x03");
+    await running;
+    assert.equal(app.commands.waiting, 0);
+    assert.equal(mock.requests.length, 1);
+    assert.match(app.session.frames.latestId!, /-1$/);
+    assert.equal(terminal.stopped, false);
+  });
+}
+
+test("取消模型请求后下一轮能正常执行，手动压缩后可清空及退出", async t => {
+  const terminal = new Screen();
+  const logs: string[] = [];
+  const { ready, mock } = interruptedRequest();
   const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
     (_, text) => logs.push(text), terminal);
+  t.after(() => app.commands.quit());
   const running = app.commands.submit("运行");
   await ready;
-  await app.commands.submit("排队");
-  assert.equal(app.commands.waiting, 1);
   await app.commands.submit("/clear");
   assert.match(logs.at(-1)!, /执行中/);
   terminal.input("\x1b");
@@ -186,17 +285,31 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
   } finally { app.commands.quit(); await app.done; }
 });
 
-test("正常排队时按指令刷新快照，Ctrl+C 优先清输入再退出", async () => {
+test("输入新指令同步回显并打断模型，接续后不覆盖旧回复，Ctrl+C 优先清输入再退出", async t => {
+  const start = t.mock.method(TuiMainScreen.prototype, "start");
   const screen = new Screen();
-  const mock = responder(() => "回复");
+  const { ready, mock } = interruptedRequest();
+  const messages: string[] = [];
   const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
-    () => {}, screen);
+    (kind, text) => { if (kind === "user") messages.push(text); }, screen);
+  t.after(() => app.commands.quit());
   const prompt = app.commands.submit("第一条");
-  await app.commands.submit("第二条");
+  const old = await ready;
+  // 中断发生在已经收到一些文字、尚无最终正文的时候。旧的 Markdown 组件不能再接收下一轮文字。
+  app.session.emit({ kind: "delta", text: "中断前的文字" });
+  screen.submit("第二条");
+  assert.ok(old.aborted);
+  assert.deepEqual(messages, ["第一条", "第二条"]);
+  screen.submit("第三条");
   await prompt;
+  assert.deepEqual(messages, ["第一条", "第二条", "第三条"]);
   assert.equal(mock.requests.length, 2);
-  assert.match(JSON.stringify(mock.requests[1].messages), /第二条/);
+  assert.match(JSON.stringify(mock.requests[1].messages), /第二条.*第三条/);
   assert.match(app.session.frames.latestId!, /-2$/);
+  const rows = (start.mock.calls[0].this as TuiMainScreen).render(screen.columns);
+  const text = rows.map(row => stripTerminalSequences(row).trim()).join("\n");
+  assert.match(text, /中断前的文字.*❯ 第二条.*❯ 第三条.*收到/s);
+  assert.doesNotMatch(text, /切换指令|已排队/);
   screen.type("清掉我");
   screen.input("\x03");
   assert.equal(screen.stopped, false);

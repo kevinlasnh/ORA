@@ -88,6 +88,8 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   await session.compress(signal());
   assert.equal(session.history.length, 1);
   assert.equal(mock.requests[2].tools, undefined);
+  assert.equal(mock.requests[2].thinking.type, "disabled");
+  assert.equal(mock.requests[2].reasoning_effort, undefined);
   assert.equal(mock.requests[2].max_tokens, cfg.context.summary_tokens);
   assert.doesNotMatch(JSON.stringify(mock.requests[2]), /sensors\.md|base64|LOCAL_DEPTH_BUFFER|fixture-internal/);
   await session.prompt("继续", signal());

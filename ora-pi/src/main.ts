@@ -33,6 +33,7 @@ async function main(args: string[]) {
       const session = new Session(profile, config, engine, () => {});
       console.log("ORA " + version + " · " + profile.name + " · " + engine.model.id + " / " + config.deepseek.reasoning);
       console.log("常驻上下文 " + profile.system.length + " 字符 · 工具 " + session.tools.map(t => t.name).join(", "));
+      console.log("上下文窗口 " + config.deepseek.context_window + " tokens · 自动压缩阈值 " + config.context.compact_after_tokens);
       console.log("技能 " + ([...profile.skills.keys()].join(", ") || "无"));
       console.log(engine.ready ? "已设置密钥，未发起请求。" : "未设置 DEEPSEEK_LOW_API_KEY，本地检查可用。");
       return;

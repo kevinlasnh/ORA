@@ -36,6 +36,7 @@ export class Snapshots {
   }
 
   async capture(signal?: AbortSignal): Promise<Snapshot> {
+    signal?.throwIfAborted();
     const sample = await this.set.capture(signal);
     signal?.throwIfAborted();
     if (!Number.isFinite(sample.timestamp_ms) || sample.state === undefined) {
@@ -64,10 +65,11 @@ export function publicState(frame: Snapshot) {
   return { observation_id: frame.id, timestamp_ms: frame.timestamp_ms, state: frame.state,
     image_names: Object.keys(frame.images ?? {}) };
 }
-export function instruction(text: string, frame: Snapshot): UserMessage {
+export function instruction(text: string, frame: Snapshot, interrupted = false): UserMessage {
   return { role: "user", timestamp: Date.now(), content: [
     { type: "text", text },
-    { type: "text", text: JSON.stringify({ observation: publicState(frame) }) },
+    { type: "text", text: JSON.stringify({ observation: publicState(frame),
+      ...(interrupted ? { previous_request_interrupted: true } : {}) }) },
     ...Object.values(frame.images ?? {}),
   ] };
 }
@@ -111,6 +113,9 @@ function wrap(def: RobotTool<any>, frames: Snapshots): AgentTool<any, Receipt> {
       const start = performance.now();
       const frame = frames.read();
       try {
+        // 取消可能恰好落在参数校验之后。尚未交给本体的调用可以明确记录为未改变状态。
+        if (signal?.aborted) return payload(receipt(def.name, id, frame?.id,
+          failure("aborted", "用户已中断，未执行", false, false), 0));
         if (!frame) return payload(receipt(def.name, id, undefined, failure("no_observation", "请先采集观测"), 0));
         const result = await def.run(args, { snapshot: frame, getSnapshot: key => frames.read(key), signal });
         return payload(receipt(def.name, id, frame.id, result, performance.now() - start), result.images);

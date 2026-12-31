@@ -25,7 +25,7 @@ export class ConsoleSession {
   readonly commands: Command[];
   private readonly view: View;
   private controller?: AbortController;
-  private readonly queue: string[] = [];
+  private readonly pending: string[] = [];
   private closing = false;
   private manual = false;
 
@@ -103,13 +103,13 @@ export class ConsoleSession {
 
   get manualControl() { return this.manual; }
   get busy() { return !!this.controller; }
-  get waiting() { return this.queue.length; }
+  get waiting() { return this.pending.length; }
 
   help() {
     return this.commands.map(c => "/" + c.name + (c.argument ? " [" + c.argument + "]" : "") + "    " + c.help).join("\n")
       + "\n↑↓ 选择或翻历史 · Tab 补全 · Enter 提交 · Esc 收起菜单或取消请求"
       + "\nCtrl+C 取消请求、清空当前输入或退出 · 空输入 Ctrl+D 退出。"
-      + "\n执行中发送的新指令排队等候，每条指令独立采集。取消不撤销已执行的工具。";
+      + "\n新消息立即中断当前请求。等在途动作返回后，重新观测并处理新消息。已执行的动作不会回滚。";
   }
 
   status() {
@@ -125,7 +125,8 @@ export class ConsoleSession {
       ...(last ? ["最近响应 ID " + (last.response_id ?? "未返回") + " · "
         + (last.total_tokens === null ? "用量未返回" : last.total_tokens + " tokens")] : []),
       "当前快照 " + (s.frames.latestId ?? "无") + " · " + (this.manual ? "人工控制" : this.busy ? "执行中" : "空闲") + " · 等待 " + this.waiting,
-      "对话约 " + s.size + " tokens · 压缩 " + s.summaries + " 次",
+      "上下文约 " + s.size + " / " + s.config.deepseek.context_window + " tokens · "
+        + s.config.context.compact_after_tokens + " 自动压缩 · 已压缩 " + s.summaries + " 次 · Robot Card 原文常驻",
       "工具回执 " + s.calls + " 次 · 取消 " + s.cancelled + " 次 · 失败 " + s.errors + " 次 · 失败率（排除取消）" + ratio,
       ...Array.from(s.failures, ([key, count]) => "  " + key + " × " + count),
     ].join("\n");
@@ -146,11 +147,18 @@ export class ConsoleSession {
         if (output) this.view.print(output);
       } else if (text.startsWith("!")) {
         this.view.print("此终端不执行 Shell 命令。", "warn");
-      } else if (this.busy) {
-        this.queue.push(text);
-        this.view.print("已排队 · " + this.waiting, "info");
       } else {
-        await this.ask(text);
+        // 先回显，用户无需等待旧请求退出。Pi 的轮次间插话无法打断正在生成的流或在途工具。
+        this.view.print(text, "user");
+        if (this.controller) {
+          this.pending.push(text);
+          if (!this.controller.signal.aborted) {
+            this.controller.abort();
+            this.view.print("已收到新消息，当前任务停止后将重新观测。", "info");
+          }
+        } else {
+          await this.ask(text);
+        }
       }
     } catch (error) {
       this.view.print(errorText(error), "warn");
@@ -161,7 +169,6 @@ export class ConsoleSession {
 
   private ask(text: string) {
     if (this.manual) return this.view.print("当前由操作员控制，请先输入 /resume。", "warn");
-    this.view.print(text, "user");
     return this.job(signal => this.session.prompt(text, signal));
   }
 
@@ -177,13 +184,15 @@ export class ConsoleSession {
       this.controller = undefined;
       this.view.status();
       if (this.closing) this.view.quit();
-      else if (this.queue.length) await this.ask(this.queue.shift()!);
+      // 老一轮退出后才允许重用 Session。停止期间连发的补充按原顺序一并提交，
+      // 避免先执行已经被用户下一句话修正的动作，也避免新旧工具争用控制权。
+      else if (this.pending.length) await this.ask(this.pending.splice(0).join("\n\n"));
     }
   }
 
   cancel() {
     if (!this.busy) return "当前无运行中的请求。";
-    this.queue.length = 0;
+    this.pending.length = 0;
     this.controller!.abort();
     this.view.status();
     return "已请求取消，待发指令已清空。已执行的工具不会回滚。";

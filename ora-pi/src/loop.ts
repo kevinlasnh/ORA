@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Profile } from "./profile.ts";
 import { responseTracker, type Engine, type ModelResponse } from "./model.ts";
 import { buildTools, instruction, normalizeReceipt, publicState, Snapshots, type Receipt } from "./tools.ts";
-import { compact, estimate, recentImages } from "./context.ts";
+import { compact, estimate, imageCount, recentImages } from "./context.ts";
 
 export type Output =
   | { kind: "info" | "delta" | "answer"; text: string }
@@ -26,6 +26,7 @@ export class Session {
   cancelled = 0;
   readonly failures = new Map<string, number>();
   summaries = 0;
+  private interrupted = false;
   readonly usage = { requests: 0, total: 0, missing: 0, last: null as ModelResponse | null };
 
   // 请求数与工具回执数分别统计。/clear 只清对话，本次启动的用量仍与整份日志对应。
@@ -47,12 +48,27 @@ export class Session {
     this.system = { role: "system", content: profile.system, toolsAdded: this.tools.map(toToolDeclaration), timestamp: 0 };
   }
 
+  // 只用最近一次成功主请求的服务端总量校准估算，另外计入此后的回执和用户输入。
+  // 以对应消息定位，摘要替换历史或清空后失效，避免把整场会话的累计账单当作窗口占用。
+  private measured?: { message: Message; tokens: number; images: number };
+  private contextSize(messages: Message[]) {
+    const rate = this.config.context.image_tokens;
+    const local = estimate([this.system, ...messages], rate);
+    if (!this.measured) return local;
+    const index = messages.lastIndexOf(this.measured.message);
+    if (index < 0) return local;
+    const expired = this.measured.images - imageCount(messages.slice(0, index));
+    return Math.max(local, this.measured.tokens - expired * rate + estimate(messages.slice(index + 1), rate));
+  }
+
   get size() {
-    return estimate(recentImages(this.history, this.config.context.image_batches), this.config.context.image_tokens);
+    return this.contextSize(this.history);
   }
 
   clear() {
     this.history = [];
+    this.measured = undefined;
+    this.interrupted = false;
     this.frames.clear();
   }
 
@@ -60,6 +76,7 @@ export class Session {
     if (!this.history.length) return "尚无对话记录可压缩。";
     this.requireModel();
     this.history = await compact(this.history, this.config.context, this.engine, signal, true, this.recordResponse);
+    this.measured = undefined;
     this.summaries++;
     return "已压缩对话，Robot Card 与工具定义完整保留。";
   }
@@ -70,6 +87,27 @@ export class Session {
 
   async prompt(text: string, signal: AbortSignal) {
     this.requireModel();
+    // 采集、自动摘要和首段回复都可能被下一条消息打断。保留用户原话作为前文，
+    // 将中断状态随下次新观测送达，避免把已中断的任务当成另一条等待执行的指令。
+    const prior = this.history;
+    try {
+      await this.runPrompt(text, signal);
+      this.interrupted = false;
+    } catch (error) {
+      if (signal.aborted) {
+        this.interrupted = true;
+        if (this.history === prior) this.history = [...prior, { role: "user", timestamp: Date.now(), content: text }];
+      }
+      throw error;
+    }
+  }
+
+  private async runPrompt(text: string, signal: AbortSignal) {
+    const submitted: Message = { role: "user", timestamp: Date.now(), content: text };
+    const { context_window, max_output_tokens } = this.config.deepseek;
+    if (estimate([this.system, submitted], this.config.context.image_tokens) + max_output_tokens > context_window) {
+      throw new Error("单条指令过长，请缩短后重新提交。此前对话已保留。");
+    }
     const frame = await this.frames.capture(signal);
     this.emit({ kind: "info", text: "观测 " + frame.id + " · " + publicState(frame).image_names.length + " 张图像" });
     const record = (message: ToolResultMessage) => {
@@ -88,40 +126,53 @@ export class Session {
     let deferSummary = false;
     const tracker = responseTracker("agent");
     // 直接进入 Pi 循环。无 Coding Session、通用资源加载器、动作审批器或自动纠错脚本。
-    await runAgentLoop([instruction(text, frame)], { messages: [this.system, ...this.history], tools: this.tools }, {
+    await runAgentLoop([instruction(text, frame, this.interrupted)], { messages: [this.system, ...this.history], tools: this.tools }, {
       model: this.engine.model, reasoning: this.config.deepseek.reasoning,
       onProviderStreamEvent: tracker.observe,
-      toolExecution: "sequential", convertToLlm: messages => recentImages(messages, this.config.context.image_batches),
+      toolExecution: "sequential", convertToLlm: messages => messages,
       prepareRequest: async ({ context }) => {
         signal.throwIfAborted();
-        const conversation = context.messages.slice(1);
+        const limits = this.config.context;
+        const conversation = recentImages(context.messages.slice(1), limits.image_batches);
+        let count = this.contextSize(conversation);
         let next = conversation;
-        if (!deferSummary) {
+        if (!deferSummary && count >= limits.compact_after_tokens) {
           try {
-            next = await compact(conversation, this.config.context, this.engine, signal, false, this.recordResponse);
-          } catch (error) {
-            // 摘要失败不能直接截断工具循环。上下文仍有余量时保留原始历史，下一条用户指令再试。
+            next = await compact(conversation, limits, this.engine, signal, false, this.recordResponse, count);
+          } catch {
+            // 同一条指令内摘要失败只尝试一次。每次追加工具回执后仍要重新检查上限。
             signal.throwIfAborted();
-            const visible = recentImages(context.messages, this.config.context.image_batches);
-            const count = estimate(visible, this.config.context.image_tokens);
-            if (count + this.config.deepseek.max_output_tokens >= this.config.deepseek.context_window) throw error;
             deferSummary = true;
-            this.emit({ kind: "info", text: "自动摘要未完成，本轮保留原对话继续。" });
+            if (count + max_output_tokens <= context_window) {
+              this.emit({ kind: "info", text: "自动摘要未完成，本轮保留原对话继续。" });
+            }
           }
         }
+        signal.throwIfAborted();
         if (next !== conversation) {
+          this.measured = undefined;
+          count = this.contextSize(next);
           this.summaries++;
           this.emit({ kind: "info", text: "已自动压缩历史，保留当前指令与本体上下文。" });
         }
+        if (count + max_output_tokens > context_window) {
+          throw new Error("上下文已无法预留输出空间，已暂停请求。请用 /compact 整理历史或 /clear 清空会话。");
+        }
+        // Pi 会向自己的数组追加流式草稿。独立保存已确认的输入，即使随后断流也不丢用户指令或成功的摘要。
+        this.history = next;
         return { context: { ...context, messages: [this.system, ...next] } };
       },
-      finishTurn: ({ context, message, toolResults }) => {
+      finishTurn: ({ context, message, toolResults, newMessages }) => {
         if (message.stopReason === "error" || message.stopReason === "aborted") {
           problem = message.errorMessage || "本次模型请求未完成";
           return;
         }
         // 在每次工具批次完成时提交历史。下一次 API 请求失败不能抹掉已经产生的动作回执。
-        this.history = context.messages.slice(1);
+        this.history = recentImages(context.messages.slice(1), this.config.context.image_batches);
+        // Pi 另外维护本轮事件数组。同步移除已经过期的图像引用，长工具循环无需一直持有全部 RGB-D。
+        for (const [index, item] of recentImages(newMessages, this.config.context.image_batches).entries()) {
+          newMessages[index] = item;
+        }
         if (signal.aborted) {
           // 取消时 Pi 会中断剩余工具。为未发出的调用补齐失败回执，保持后续 API 对话配对。
           for (const call of message.content) {
@@ -138,7 +189,7 @@ export class Session {
         }
       },
     }, event => {
-      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+      if (!signal.aborted && event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
         this.emit({ kind: "delta", text: event.assistantMessageEvent.delta });
       }
       if (event.type === "tool_execution_start") this.emit({ kind: "tool", name: event.toolName, args: event.args });
@@ -146,7 +197,12 @@ export class Session {
       if (event.message.role === "toolResult") record(event.message);
       if (event.message.role === "assistant") {
         // 此时已收到流最后一块，且尚未执行该响应中的任何工具。没有正文的工具轮也会到这里。
-        this.recordResponse(tracker.finish(event.message));
+        const response = tracker.finish(event.message);
+        this.recordResponse(response);
+        if (signal.aborted || response.stop_reason === "aborted" || response.stop_reason === "error") return;
+        if (response.total_tokens !== null) {
+          this.measured = { message: event.message, tokens: response.total_tokens, images: imageCount(this.history) };
+        }
         const text = event.message.content.map(p => p.type === "text" ? p.text : "").join("");
         if (text) this.emit({ kind: "answer", text });
       }
