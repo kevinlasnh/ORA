@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import {
-  Container, Editor, Markdown, matchesKey, ProcessTerminal, stripTerminalSequences, Text,
+  Container, Editor, Markdown, matchesKey, ProcessTerminal, Spacer, stripTerminalSequences, Text,
   TuiMainScreen, truncateToWidth, visibleWidth, type Component, type MarkdownTheme, type Terminal,
 } from "@earendil-works/pi-tui";
 import { ConsoleSession, type Tone } from "./commands.ts";
@@ -17,33 +17,32 @@ const markdown: MarkdownTheme = {
   quote: dim, quoteBorder: dim, listBullet: aqua, hr: dim,
 };
 const highlight = paint("1;38;5;231;48;5;24");
+const numberFormat = new Intl.NumberFormat("en-US");
+const shortTokens = (n: number, digits = 1) => n < 1000 ? String(n) : Number((n / 1000).toFixed(digits)) + "k";
 const spinner = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 
-// 沿用 ORA 原像素臂和动效。按启动标志的 40 × 9 网格把上下两行合成半块字符。
-// 前臂末端与青色夹爪在同一行相接，用上半块的底色画下半块，禁色时改用整块。
+// 在四行内保留机械臂、双色夹爪和字标。窄屏只收起字标，短屏优先保证编辑器可见。
 function logo() {
   const teal = paint("38;5;30");
   const claw = process.env.NO_COLOR === undefined
-    ? teal("▄") + paint("48;5;30")("▀▀") + teal("▄") : "▄██▄";
-  const arm = ["▄█▀▀█▄", "▀█▄▄█▀▀▀▀██", "  ██    " + claw, " ▄██▄   " + teal("█  █"), "▀▀▀▀▀▀"];
+    ? teal("▄") + paint("48;5;30")("▀") + teal("▄") : "▄█▄";
+  const arm = ["▄█▀█▄", "▀█▄█▀▀▀█", "  █   " + claw, "▄███▄ " + teal("█ █")];
   const letters = [
-    "▄█▀▀▀█▄  ██▀▀▀█▄   ▄█▀█▄",
-    "██   ██  ██   ██  ██   ██",
-    "██   ██  ██▀██▀   ██▄▄▄██",
-    "██   ██  ██  ▀█▄  ██   ██",
-    " ▀▀▀▀▀   ▀▀   ▀▀  ▀▀   ▀▀",
+    "▄███▄ █▀▀▀▄  ▄█▄",
+    "█   █ █▄▄▄▀ █   █",
+    "█   █ █ ▀▄  █▀▀▀█",
+    "▀███▀ █  ▀▄ █   █",
   ];
-  const full = arm.map((row, i) => row + " ".repeat(15 - visibleWidth(row)) + letters[i]);
+  const full = arm.map((row, i) => row + " ".repeat(11 - visibleWidth(row)) + letters[i]);
   const caption = "Open Robot-Use Agents";
   const armWidth = Math.max(...arm.map(visibleWidth));
   const size = Math.max(...full.map(visibleWidth));
   full.push(dim(" ".repeat(Math.floor((size - caption.length) / 2)) + caption));
   return (width: number, rows: number) => {
-    // 窄屏保留整只机械臂和缩写，短屏优先给编辑器和快捷键留出位置。
     if (rows < 14 || width < armWidth) return [];
     const art = width >= size ? full : arm;
     const margin = width > (art === full ? size : armWidth) ? " " : "";
-    return art.map(row => margin + row);
+    return ["", ...art.map(row => margin + row)];
   };
 }
 
@@ -75,6 +74,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   let editor: Editor;
   let draft: Markdown | undefined;
   let answer = "";
+  let paragraphEnd = false;
   let animation: ReturnType<typeof setInterval> | undefined;
   let frame = 0;
   let closed = false;
@@ -101,6 +101,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     }, clear() {
       // 用新的编辑器同时清除撤销、粘贴缓存和输入历史。仅 setText("") 会让旧指令被上箭头召回。
       feed.clear();
+      paragraphEnd = false;
       mountEditor();
       ui.requestRender(true);
     },
@@ -119,17 +120,23 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     frame = 0;
   }
 
-  function append(component: Component) {
-    feed.addChild(component);
+  // 用户和模型正文各自成段，相邻两段共用一行空白。工具和回执连续排列。
+  // 将前导空行与正文一起淘汰，避免留白占用历史条数或在滚屏后单独残留。
+  function append(component: Component, paragraph = false) {
+    const entry = new Container();
+    if (paragraph || paragraphEnd) entry.addChild(new Spacer(1));
+    entry.addChild(component);
+    feed.addChild(entry);
+    paragraphEnd = paragraph;
     while (feed.children.length > config.terminal.history_lines) feed.removeChild(feed.children[0]);
     ui.requestRender();
   }
   function print(text: string, tone: Tone = "plain") {
     const safe = safeText(text);
     log(tone, safe);
-    // Pi 按终端列宽换行并补齐空格。只给正文整行着色，上下各留两行，不把样式写入日志。
-    if (tone === "user") return append(new Text("❯ " + safe, 1, 2, row => row.trim() ? highlight(row) : row));
-    append(new Text(prefix[tone] + safe, 1, 0));
+    // Pi 按列宽换行并填满背景，留白和日志均不带高亮控制符。
+    if (tone === "user") return append(new Text("❯ " + safe.trimEnd(), 1, 0, highlight), true);
+    append(new Text(prefix[tone] + safe.trimEnd(), 1, 0));
   }
   function onEvent(event: Output) {
     if (event.kind === "info") return print(event.text, "info");
@@ -152,12 +159,13 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
         + (r.observation_id ? " · " + r.observation_id : "") + (r.error ? " · " + r.error + " " + r.message : "");
       return append(new Text((r.success ? paint("32") : paint("33"))(safeText(text)), 1, 0));
     }
-    if (!draft) {
-      draft = new Markdown("", 1, 0, markdown);
-      append(draft);
-    }
     answer = event.kind === "delta" ? answer + event.text : event.text;
-    draft.setText(safeText(answer));
+    const body = safeText(answer).replace(/^\s*\n/, "").trimEnd();
+    if (!draft && body) {
+      draft = new Markdown("", 1, 0, markdown);
+      append(draft, true);
+    }
+    draft?.setText(body);
     if (event.kind === "answer") {
       log("answer", safeText(answer));
       draft = undefined;
@@ -166,19 +174,20 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     ui.requestRender();
   }
 
-  class PromptEditor extends Editor {
-    // 只借用编辑器顶边，不改变输入行数、候选菜单位置或中文输入法的光标坐标。
-    protected override renderTopBorder(width: number, hidden: number) {
-      if (!animation) return super.renderTopBorder(width, hidden);
-      const state = commands.waiting ? "切换指令" : "执行中";
-      const label = truncateToWidth(" " + spinner[frame] + " " + state + " ", width, "");
-      return title(label) + super.renderTopBorder(width - visibleWidth(label), hidden);
-    }
-  }
+  // 与 Pi 一样把任务状态放在编辑器前，保留原生边框、多行滚动提示与光标位置。
+  // 忙时唯一的空行位于动效上方，空闲时它也是最后一段正文的下边距。
+  const activity: Component = {
+    invalidate() {},
+    render(width) {
+      if (!animation) return paragraphEnd ? [""] : [];
+      const phase = session.thinking ? "思考中" : "执行中";
+      return ["", title(truncateToWidth(" " + spinner[frame] + " " + phase, width, ""))];
+    },
+  };
 
   function mountEditor() {
     input.clear();
-    editor = new PromptEditor(ui, {
+    editor = new Editor(ui, {
       borderColor: aqua,
       selectList: { selectedPrefix: title, selectedText: title, description: dim, scrollInfo: dim, noMatch: dim },
     }, { paddingX: 1, autocompleteMaxVisible: config.terminal.menu_rows });
@@ -203,14 +212,35 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   const status: Component = {
     invalidate() {},
     render(width) {
-      const left = commands.busy ? "Enter 插入新指令 · Esc 取消"
+      const state = commands.busy ? "Enter 插入新指令 · Esc 取消"
         : commands.manualControl ? "操作员控制 · /resume 接管" : engine.ready ? "就绪" : "未配置 DEEPSEEK_LOW_API_KEY";
-      const right = "   /help 帮助   /quit 退出   ·   工具 " + session.calls + " 次，失败 " + session.errors + " 次";
-      return [dim(truncateToWidth(" " + left + right, width))];
+      const used = session.liveSize;
+      const remaining = Math.max(0, config.deepseek.context_window - used);
+      const context = "已用 " + numberFormat.format(used) + " / 剩余 " + numberFormat.format(remaining);
+      const tools = "工具 " + session.calls + "  失败 " + session.errors;
+      // 并排打开仿真窗口时优先保留两个数字。逐档缩短提示，不能截到只剩斜杠的一侧。
+      const compactState = commands.busy ? "Esc 取消" : commands.manualControl ? "/resume" : state;
+      const pairs = [
+        [state + "   /help 帮助   /quit 退出   ·   " + tools, "上下文  " + context],
+        [state + "   /help  /quit   ·   " + tools, "上下文  " + context],
+        [compactState + "  /help /quit  " + tools, "上下文  " + context],
+        ["/help  /quit   ·   " + tools, "上下文  " + context],
+        ["/help /quit  " + tools, context],
+        [tools, context],
+        ["", "上下文  " + context],
+        ["", context],
+        ["", "用 " + shortTokens(used) + " / 余 " + shortTokens(remaining)],
+      ];
+      const [left, right] = pairs.find(([a, b]) => visibleWidth(a) + visibleWidth(b) + (a ? 4 : 2) <= width)
+        ?? ["", shortTokens(used, 0) + "/" + shortTokens(remaining, 0)];
+      const gap = Math.max(0, width - visibleWidth(left) - visibleWidth(right) - 2);
+      const color = used >= config.context.compact_after_tokens ? paint("33") : aqua;
+      return [truncateToWidth(" " + dim(left) + " ".repeat(gap) + color(right), width, "")];
     },
   };
   ui.addChild(banner);
   ui.addChild(feed);
+  ui.addChild(activity);
   ui.addChild(input);
   ui.addChild(status);
   mountEditor();

@@ -12,7 +12,7 @@ import { Screen, tick, responder } from "./fixtures.ts";
 
 const cfg = readConfig(undefined, {});
 
-test("启动标志自适应宽窄屏，用户输入整行高亮并留白，输入框顶边只在执行期间播放动效", async t => {
+test("启动标志缩小且顶部留白，用户消息上下各一行，动效独立于输入框顶边", async t => {
   // 取 Pi 实际排版后的整帧，避开不同终端的增量重绘序列。只推进动画时钟，不依赖机器速度。
   const start = t.mock.method(TuiMainScreen.prototype, "start");
   t.mock.timers.enable({ apis: ["setInterval"] });
@@ -27,43 +27,124 @@ test("启动标志自适应宽窄屏，用户输入整行高亮并留白，输�
   const ui = start.mock.calls[0].this as TuiMainScreen;
   const render = (width = screen.columns) => ui.render(width);
   const clean = () => render().map(row => stripTerminalSequences(row).trim());
-  const border = () => clean().find(row => row.includes("执行中") && row.includes("─"));
+  const activity = () => clean().find(row => row.includes("执行中"));
   let finish!: () => void;
   const hold = new Promise<void>(resolve => { finish = resolve; });
   t.mock.method(app.session, "prompt", () => hold);
   t.after(() => { finish(); app.commands.quit(); });
-  assert.match(render()[2], /48;5;30m/);
-  assert.ok(clean().includes("Open Robot-Use Agents"));
-  assert.ok(render(38)[0].includes("▄█▀▀█▄"));
+  assert.equal(clean()[0], "");
+  assert.match(clean()[1], /^▄█▀█▄/);
+  assert.match(render()[3], /48;5;30m/);
+  assert.equal(clean()[5], "Open Robot-Use Agents");
+  assert.ok(render().slice(1, 5).every(line => visibleWidth(line) <= 30));
+  assert.ok(render(24)[1].includes("▄█▀█▄"));
   screen.rows = 12;
   assert.ok(render(38)[0].includes("ORA"));
   screen.rows = 25;
-  assert.equal(border(), undefined);
+  assert.equal(activity(), undefined);
   const running = app.commands.submit("第一行\n第二行");
   const body = clean();
   const first = body.indexOf("❯ 第一行");
-  assert.deepEqual(body.slice(first - 2, first + 4), ["", "", "❯ 第一行", "第二行", "", ""]);
+  assert.ok(body[first - 2]);
+  assert.deepEqual(body.slice(first - 1, first + 3), ["", "❯ 第一行", "第二行", ""]);
+  assert.match(body[first + 3], /^. 执行中$/);
+  assert.equal(body[first + 4], "─".repeat(screen.columns));
   for (const row of render().slice(first, first + 2)) {
     assert.match(row, /48;5;24m/);
     assert.equal(visibleWidth(row), screen.columns);
   }
-  for (const width of [12, 38, 40, 41, 80]) assert.ok(render(width).every(row => visibleWidth(row) <= width));
-  const initial = border();
+  for (const width of [12, 24, 27, 28, 29, 38, 40, 41, 80]) assert.ok(render(width).every(row => visibleWidth(row) <= width));
+  const initial = activity();
   assert.ok(initial);
   t.mock.timers.tick(cfg.terminal.spinner_ms);
-  assert.ok(border() && border() !== initial);
-  // 编辑器发生内部滚动时，动画和 Pi 的上滚行数必须仍在同一行，紧贴首个可见的输入行。
+  assert.ok(activity() && activity() !== initial);
+  // 动画在边框外。多行编辑器的顶部完整保留 Pi 自带的滚动提示。
   screen.input("\x1b[200~" + Array.from({ length: 10 }, (_, i) => "草稿" + i).join("\n") + "\x1b[201~");
   const tail = clean().slice(-screen.rows);
   const top = tail.findIndex(row => row.includes("执行中"));
-  assert.match(tail[top], /^. 执行中 .*↑ 3 more/);
-  assert.equal(tail[top + 1], "草稿3");
+  assert.match(tail[top], /^. 执行中$/);
+  assert.match(tail[top + 1], /↑ 3 more/);
+  assert.equal(tail[top + 2], "草稿3");
   finish();
   await running;
-  assert.equal(border(), undefined);
+  assert.equal(activity(), undefined);
   await app.commands.submit("/clear");
   assert.ok(!clean().includes("❯ 第一行"));
   assert.ok(!clean().some(row => row.includes("草稿")));
+});
+
+test("真实 Pi 循环的正文与工具共享一行间隔，思考动效紧贴完整边框，底栏随用量更新", async t => {
+  const start = t.mock.method(TuiMainScreen.prototype, "start");
+  const screen = new Screen();
+  // 让第一次回复同时带有可见正文和工具请求，第二次停在等待模型的阶段检查中间帧。
+  let enter!: () => void, finish!: () => void;
+  const waiting = new Promise<void>(resolve => { enter = resolve; });
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  const mock = responder(async () => {
+    if (mock.requests.length === 1) return [{ name: "observation_capture", args: {} }];
+    enter();
+    await hold;
+    return "\n\n已获取新读数。\n\n";
+  });
+  const engine = deepSeek(cfg, "local", async (...args) => {
+    const response = await mock.fetch(...args);
+    if (mock.requests.length > 1) return response;
+    const beforeTool = (await response.text()).replace('"reasoning_content":"fixture-internal"', '"content":"我先检查。"');
+    return new Response(beforeTool, { headers: response.headers });
+  });
+  const app = launchTerminal(await loadProfile("reference"), cfg, engine, () => {}, screen);
+  t.after(() => { finish(); app.commands.quit(); });
+  const ui = start.mock.calls[0].this as TuiMainScreen;
+  const render = (width = 80) => ui.render(width).map(row => stripTerminalSequences(row).trim());
+  const usage = () => {
+    const line = render().at(-1)!;
+    assert.match(line, /\/help.*\/quit.*工具.*失败.*上下文/);
+    const match = line.replaceAll(",", "").match(/已用 (\d+) \/ 剩余 (\d+)/);
+    assert.ok(match);
+    assert.equal(Number(match[1]), app.session.liveSize);
+    assert.equal(Number(match[1]) + Number(match[2]), cfg.deepseek.context_window);
+    return Number(match[1]);
+  };
+  const initial = usage();
+  const prompt = app.commands.submit("刷新观测");
+  await waiting;
+  const rows = render();
+  const text = rows.indexOf("我先检查。");
+  const thinking = rows.findIndex(row => row.includes("思考中"));
+  assert.match(rows[text - 2], /观测/);
+  assert.equal(rows[text - 1], "");
+  assert.equal(rows[text + 1], "");
+  assert.match(rows[text + 2], /^· observation_capture/);
+  assert.match(rows[text + 3], /^✓ observation_capture/);
+  assert.equal(thinking, text + 5);
+  assert.equal(rows[thinking - 1], "");
+  assert.equal(rows[thinking + 1], "─".repeat(80));
+  assert.ok(usage() > initial);
+  finish();
+  await prompt;
+  const done = render();
+  const answer = done.indexOf("已获取新读数。");
+  assert.equal(answer, thinking);
+  assert.equal(done[answer - 1], "");
+  assert.equal(done[answer + 1], "");
+  assert.equal(done[answer + 2], "─".repeat(80));
+  assert.doesNotMatch(done.join("\n"), /思考中|执行中/);
+  assert.ok(usage() > initial);
+  // 两个正文段相邻时不能叠加各自的上下边距。窄屏也要同时显示斜杠两侧的值。
+  screen.submit("/help");
+  assert.equal(render()[answer + 2], "❯ /help");
+  for (const width of [12, 18, 29, 38, 65, 80, 120]) {
+    const footer = render(width).at(-1)!;
+    assert.ok(visibleWidth(footer) <= width);
+    assert.match(footer, /\d[k]?\s*\/\s*(?:剩余 |余 )?\d/);
+  }
+  await app.commands.submit("/clear");
+  assert.equal(usage(), initial);
+  // 进入长会话后两侧同时达到六位数，常规宽度仍应显示精确数字，极窄屏压缩到千位。
+  t.mock.getter(app.session, "liveSize", () => 123456);
+  assert.match(render(80).at(-1)!, /已用 123,456 \/ 剩余 376,544/);
+  assert.equal(render(12).at(-1), "123k/377k");
+  assert.match(app.commands.status(), /123456 .*剩余约 376544/);
 });
 
 test("NO_COLOR 下启动标志和用户消息保留图形与缩进，不输出颜色控制符", async t => {
@@ -79,7 +160,7 @@ test("NO_COLOR 下启动标志和用户消息保留图形与缩进，不输出�
   t.after(() => app.commands.quit());
   screen.submit("/status");
   const rows = (start.mock.calls[0].this as TuiMainScreen).render(screen.columns);
-  assert.ok(rows[2].includes("▄██▄"));
+  assert.ok(rows[3].includes("▄█▄"));
   assert.doesNotMatch(rows.slice(0, 7).join(""), /\x1b/);
   assert.equal(rows.find(row => row.includes("/status"))?.trim(), "❯ /status");
 });

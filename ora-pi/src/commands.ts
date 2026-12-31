@@ -115,6 +115,8 @@ export class ConsoleSession {
   status() {
     const s = this.session;
     const completed = s.calls - s.cancelled;
+    const used = s.liveSize;
+    const state = this.manual ? "人工控制" : !this.busy ? "空闲" : s.thinking ? "思考中" : "执行中";
     const { requests, total, missing, last } = s.usage;
     const ratio = completed ? (s.errors / completed * 100).toFixed(1) + "%" : "暂无样本";
     return [
@@ -124,8 +126,9 @@ export class ConsoleSession {
       "模型请求 " + requests + " 次 · 已知用量 " + total + " tokens · 用量缺失 " + missing + " 次",
       ...(last ? ["最近响应 ID " + (last.response_id ?? "未返回") + " · "
         + (last.total_tokens === null ? "用量未返回" : last.total_tokens + " tokens")] : []),
-      "当前快照 " + (s.frames.latestId ?? "无") + " · " + (this.manual ? "人工控制" : this.busy ? "执行中" : "空闲") + " · 等待 " + this.waiting,
-      "上下文约 " + s.size + " / " + s.config.deepseek.context_window + " tokens · "
+      "当前快照 " + (s.frames.latestId ?? "无") + " · " + state + " · 等待 " + this.waiting,
+      "上下文约 " + used + " / " + s.config.deepseek.context_window + " tokens · 剩余约 "
+        + Math.max(0, s.config.deepseek.context_window - used) + " · "
         + s.config.context.compact_after_tokens + " 自动压缩 · 已压缩 " + s.summaries + " 次 · Robot Card 原文常驻",
       "工具回执 " + s.calls + " 次 · 取消 " + s.cancelled + " 次 · 失败 " + s.errors + " 次 · 失败率（排除取消）" + ratio,
       ...Array.from(s.failures, ([key, count]) => "  " + key + " × " + count),

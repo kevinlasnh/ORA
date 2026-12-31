@@ -65,9 +65,25 @@ export class Session {
     return this.contextSize(this.history);
   }
 
+  // 动画每帧读取一次，不能每次都序列化近 500K 的对话。复用请求准备时的窗口估算，
+  // 在途输出沿用 estimate 的 UTF-8 三字节折算口径，逐块只累加长度，绝不另存推理正文。
+  private windowTokens?: number;
+  private draftBytes = 0;
+  private waitingForModel?: AbortSignal;
+  get liveSize() {
+    this.windowTokens ??= this.size;
+    return this.windowTokens + Math.ceil(this.draftBytes / 3);
+  }
+
+  // 等待首包和实际推理归为思考，正文、工具与本体采集归为执行。中断无需等旧流退出。
+  get thinking() {
+    return !!this.waitingForModel && !this.waitingForModel.aborted;
+  }
+
   clear() {
     this.history = [];
     this.measured = undefined;
+    this.windowTokens = undefined;
     this.interrupted = false;
     this.frames.clear();
   }
@@ -75,8 +91,15 @@ export class Session {
   async compress(signal: AbortSignal) {
     if (!this.history.length) return "尚无对话记录可压缩。";
     this.requireModel();
-    this.history = await compact(this.history, this.config.context, this.engine, signal, true, this.recordResponse);
+    // 摘要另发请求，其草稿不计入主窗口，只有成功替换历史后才更新用量。
+    this.waitingForModel = signal;
+    try {
+      this.history = await compact(this.history, this.config.context, this.engine, signal, true, this.recordResponse);
+    } finally {
+      this.waitingForModel = undefined;
+    }
     this.measured = undefined;
+    this.windowTokens = undefined;
     this.summaries++;
     return "已压缩对话，Robot Card 与工具定义完整保留。";
   }
@@ -99,6 +122,11 @@ export class Session {
         if (this.history === prior) this.history = [...prior, { role: "user", timestamp: Date.now(), content: text }];
       }
       throw error;
+    } finally {
+      // 正常完成、断流和取消都按最终保留下来的历史重新校准，避免上轮增量串入下一轮。
+      this.waitingForModel = undefined;
+      this.windowTokens = undefined;
+      this.draftBytes = 0;
     }
   }
 
@@ -108,10 +136,12 @@ export class Session {
     if (estimate([this.system, submitted], this.config.context.image_tokens) + max_output_tokens > context_window) {
       throw new Error("单条指令过长，请缩短后重新提交。此前对话已保留。");
     }
+    this.windowTokens = this.liveSize + estimate([submitted], this.config.context.image_tokens);
     const frame = await this.frames.capture(signal);
     this.emit({ kind: "info", text: "观测 " + frame.id + " · " + publicState(frame).image_names.length + " 张图像" });
     const record = (message: ToolResultMessage) => {
       const value = normalizeReceipt(message, this.frames.latestId, signal.aborted);
+      this.windowTokens = this.liveSize + estimate([message], this.config.context.image_tokens);
       this.calls++;
       // 只统计实际回执，不介入工具选择和执行。主动取消单列，避免把用户按 Esc 算成模型选错了工具。
       if (value.error === "aborted" && signal.aborted) this.cancelled++;
@@ -135,6 +165,8 @@ export class Session {
         const limits = this.config.context;
         const conversation = recentImages(context.messages.slice(1), limits.image_batches);
         let count = this.contextSize(conversation);
+        this.windowTokens = count;
+        this.waitingForModel = signal;
         let next = conversation;
         if (!deferSummary && count >= limits.compact_after_tokens) {
           try {
@@ -152,6 +184,7 @@ export class Session {
         if (next !== conversation) {
           this.measured = undefined;
           count = this.contextSize(next);
+          this.windowTokens = count;
           this.summaries++;
           this.emit({ kind: "info", text: "已自动压缩历史，保留当前指令与本体上下文。" });
         }
@@ -189,8 +222,14 @@ export class Session {
         }
       },
     }, event => {
-      if (!signal.aborted && event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-        this.emit({ kind: "delta", text: event.assistantMessageEvent.delta });
+      if (!signal.aborted && event.type === "message_update") {
+        const part = event.assistantMessageEvent;
+        // 同一响应可以交错返回多个块，按最新增量更新阶段，避免后续正文沿用思考状态。
+        if ("delta" in part) {
+          this.waitingForModel = part.type === "thinking_delta" ? signal : undefined;
+          this.draftBytes += Buffer.byteLength(part.delta);
+        }
+        if (part.type === "text_delta") this.emit({ kind: "delta", text: part.delta });
       }
       if (event.type === "tool_execution_start") this.emit({ kind: "tool", name: event.toolName, args: event.args });
       if (event.type !== "message_end") return;
@@ -198,8 +237,15 @@ export class Session {
       if (event.message.role === "assistant") {
         // 此时已收到流最后一块，且尚未执行该响应中的任何工具。没有正文的工具轮也会到这里。
         const response = tracker.finish(event.message);
+        this.waitingForModel = undefined;
+        this.draftBytes = 0;
+        const failed = response.stop_reason === "aborted" || response.stop_reason === "error";
+        if (!signal.aborted && !failed) {
+          this.windowTokens = Math.max(response.total_tokens ?? 0,
+            this.liveSize + estimate([event.message], this.config.context.image_tokens));
+        }
         this.recordResponse(response);
-        if (signal.aborted || response.stop_reason === "aborted" || response.stop_reason === "error") return;
+        if (signal.aborted || failed) return;
         if (response.total_tokens !== null) {
           this.measured = { message: event.message, tokens: response.total_tokens, images: imageCount(this.history) };
         }
