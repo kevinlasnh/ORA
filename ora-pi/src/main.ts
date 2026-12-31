@@ -35,7 +35,10 @@ async function main(args: string[]) {
       console.log("常驻上下文 " + profile.system.length + " 字符 · 工具 " + session.tools.map(t => t.name).join(", "));
       console.log("上下文窗口 " + config.openai.context_window + " tokens · 自动压缩阈值 " + config.context.compact_after_tokens);
       console.log("技能 " + ([...profile.skills.keys()].join(", ") || "无"));
-      console.log(engine.ready ? "已设置密钥，未发起请求。" : "未设置 OPENAI_API_KEY，本地检查可用。");
+      // 来源只用于离线诊断。文件内容、路径和密钥均不进入检查输出。
+      const source = process.env.OPENAI_API_KEY?.trim() ? "环境变量" : "pi-auth.json";
+      console.log(engine.ready ? "已从 " + source + " 读取密钥，未发起请求。"
+        : "未设置 OPENAI_API_KEY，可在 pi-auth.json 或环境变量中配置。本地检查可用。");
       return;
     }
 

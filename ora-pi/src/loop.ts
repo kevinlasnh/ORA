@@ -105,7 +105,7 @@ export class Session {
   }
 
   private requireModel() {
-    if (!this.engine.ready) throw new Error("尚未设置 OPENAI_API_KEY。请配置环境变量并重启。/help 中的本地命令仍可使用。");
+    if (!this.engine.ready) throw new Error("尚未设置 OPENAI_API_KEY。请在 ORA 的 pi-auth.json 或环境变量中配置后重启。/help 中的本地命令仍可使用。");
   }
 
   async prompt(text: string, signal: AbortSignal) {

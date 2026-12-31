@@ -264,13 +264,41 @@ test("每个本体有独立的 Card 与技能目录，支持空技能列表，�
   assert.equal((await selected.set.capture()).state, -1);
 });
 
-test("只读取 OpenAI 的环境密钥，旧密钥和授权目录不会触发请求或回退", async () => {
-  const legacy = { ORA_CONFIG_HOME: "/nonexistent", DEEPSEEK_LOW_API_KEY: "fixture-only" };
+test("OpenAI 密钥依次使用非空环境变量、ORA 指定目录或 XDG 下的授权文件", t => {
+  // 两个目录同时放置不同的模拟值，避免开发机实际凭据影响优先级和空白输入的判断。
+  const dir = mkdtempSync(join(tmpdir(), "ora-auth-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ORA_CONFIG_HOME: dir, XDG_CONFIG_HOME: dir };
+  const path = join(dir, "pi-auth.json");
+  const file = (key: string) => JSON.stringify({ "ora:OPENAI_API_KEY": { type: "api_key", key } });
+  mkdirSync(join(dir, "ora"));
+  writeFileSync(join(dir, "ora", "pi-auth.json"), file("fixture-xdg"));
+  writeFileSync(path, file("  fixture-local  "));
+  assert.equal(credential({ XDG_CONFIG_HOME: dir }), "fixture-xdg");
+  const key = credential({ ...env, OPENAI_API_KEY: "  " });
+  assert.equal(key, "fixture-local");
+  assert.doesNotMatch(openAI(cfg, key).redact("包含 fixture-local"), /fixture-local/);
+
+  // 有显式密钥时应跳过损坏的文件。无密钥时只提示文件名，不能把 JSON 片段抛给终端。
+  writeFileSync(path, "fixture-private-invalid-json");
+  assert.equal(credential({ ...env, OPENAI_API_KEY: "  fixture-current  " }), "fixture-current");
+  assert.throws(() => credential(env), (error: unknown) =>
+    error instanceof Error && error.message.includes("pi-auth.json") && !error.message.includes("fixture-private"));
+});
+
+test("缺失、空白或类型错误的 OpenAI 条目不会回退到其他服务或发出请求", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "ora-empty-auth-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const legacy = { ORA_CONFIG_HOME: dir, XDG_CONFIG_HOME: dir, DEEPSEEK_LOW_API_KEY: "fixture-only" };
   assert.equal(credential(legacy), "");
-  assert.equal(credential({ OPENAI_API_KEY: "  " }), "");
-  const key = credential({ ...legacy, OPENAI_API_KEY: "  fixture-current  " });
-  assert.equal(key, "fixture-current");
-  assert.doesNotMatch(openAI(cfg, key).redact("包含 fixture-current"), /fixture-current/);
+  const other = { type: "api_key", key: "fixture-other" };
+  for (const item of [undefined, { type: "api_key", key: "  " }, { type: "api_key", key: 1 },
+    { type: "oauth", key: "fixture-other" }]) {
+    writeFileSync(join(dir, "pi-auth.json"), JSON.stringify({
+      "ora:DEEPSEEK_LOW_API_KEY": other, "OPENAI_API_KEY": other, "ora:OPENAI_API_KEY": item,
+    }));
+    assert.equal(credential(legacy), "");
+  }
   const mock = responder(() => "不应调用");
   const s = new Session(await loadProfile("reference"), cfg, openAI(cfg, credential(legacy), mock.fetch), () => {});
   await assert.rejects(s.prompt("测试", signal()), /OPENAI_API_KEY/);

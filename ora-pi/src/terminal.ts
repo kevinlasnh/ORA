@@ -262,7 +262,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   print("输入指令，或输入 / 选择命令。Tab 补全，↑↓ 选择，Enter 提交。", "info");
   if (profile.name === "reference") print("本地参考本体 · 时钟与内存标记 · 未连接机器人", "info");
   if (profile.set.setControl) print("Agent 控制 · /manual 交给操作员 · /resume 接管 · /observe 查看读数", "info");
-  if (!engine.ready) print("可直接用 /observe 查看读数。模型对话需要配置 OPENAI_API_KEY 后重启。", "warn");
+  if (!engine.ready) print("可直接用 /observe 查看读数。模型对话需要在 pi-auth.json 或环境变量中配置 OPENAI_API_KEY 后重启。", "warn");
   ui.start();
   return { commands, session, done };
 }

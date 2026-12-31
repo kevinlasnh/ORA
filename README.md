@@ -22,7 +22,18 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 
 [config.yaml](config.yaml) 使用 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，模型 ID 为 `gpt-6.3-astra`，固定推理强度为最低档 `low`。主对话与摘要均请求 [Fast 模式](https://developers.openai.com/api/docs/guides/fast-mode)，每次最多输出 16,384 tokens。Fast 计费高于标准档，实际服务等级以响应为准。
 
-仅从启动 ORA 的进程环境读取 `OPENAI_API_KEY`。请让个人保险库或其他密钥管理器将变量注入启动终端。不要在对话、日志或仓库配置中粘贴密钥。通过 `--check` 可检查进程是否读到密钥，网络访问和账户权限需另行核验。
+在用户目录的 `~/.config/ora/pi-auth.json` 中配置 OpenAI 密钥。文件已有其他条目时只补充 `ora:OPENAI_API_KEY`，保留其余配置。把空字符串换成密钥并重启 ORA。文件以明文保存，建议权限设为 `600`，不要把它放在仓库内。
+
+```json
+{
+  "ora:OPENAI_API_KEY": {
+    "type": "api_key",
+    "key": ""
+  }
+}
+```
+
+启动时优先使用非空的 `OPENAI_API_KEY` 环境变量，否则读取本地文件。配置目录依次取 `$ORA_CONFIG_HOME`、`$XDG_CONFIG_HOME/ora`、`~/.config/ora` 中首个已设置的目录，只读取其中的 OpenAI 条目。通过 `--check` 可确认凭据来源，网络访问和账户权限需另行核验。
 
 缺少密钥时仍能查看本体、工具和技能、采集快照。自然语言指令及有历史时的压缩会调用模型，可能产生费用。首次请求会把已选的公开观测与本体资料发送到 OpenAI。
 

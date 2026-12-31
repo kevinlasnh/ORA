@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
@@ -51,9 +54,21 @@ export function responseTracker(purpose: ModelResponse["purpose"]) {
   };
 }
 
-// 密钥仅由启动进程注入。没有密钥时保留本地工具和配置检查，不读取旧的授权文件。
+// 显式环境变量只覆盖本次启动。沿用 ORA 的用户级目录顺序，只读取 OpenAI 条目，
+// 不把本地凭据写入进程环境，以免启动仿真窗口时被子进程继承。
 export function credential(env: NodeJS.ProcessEnv = process.env): string {
-  return env.OPENAI_API_KEY?.trim() ?? "";
+  const override = env.OPENAI_API_KEY?.trim();
+  if (override) return override;
+  const base = env.ORA_CONFIG_HOME || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "ora");
+  const path = join(base.replace(/^~(?=\/|$)/, () => homedir()), "pi-auth.json");
+  try {
+    const entry = JSON.parse(readFileSync(path, "utf8"))?.["ora:OPENAI_API_KEY"];
+    return entry?.type === "api_key" && typeof entry.key === "string" ? entry.key.trim() : "";
+  } catch (error) {
+    // 首次安装可无凭据运行本地工具。解析异常可能带有原文片段，禁止把底层错误透传到终端。
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw new Error("无法读取 ORA 的 pi-auth.json，请检查文件权限和 JSON 格式，或设置 OPENAI_API_KEY。");
+  }
 }
 
 export function openAI(config: Config, apiKey = credential(), fetch?: typeof globalThis.fetch): Engine {
@@ -72,7 +87,7 @@ export function openAI(config: Config, apiKey = credential(), fetch?: typeof glo
     model, ready: Boolean(apiKey),
     redact: text => apiKey ? text.replaceAll(apiKey, "[已隐藏]") : text,
     stream(_, context, options) {
-      if (!apiKey) throw new Error("未设置 OPENAI_API_KEY。请在启动进程的环境中配置后重新打开 ORA。");
+      if (!apiKey) throw new Error("未设置 OPENAI_API_KEY。请在 ORA 的 pi-auth.json 或环境变量中配置后重新启动。");
       // Chat Completions 使用正文与调用编号恢复多轮工具记录，不回传内部推理字段。
       const messages = context.messages.map(message => message.role === "assistant"
         ? { ...message, content: message.content.filter(part => part.type !== "thinking") } : message);
