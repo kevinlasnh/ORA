@@ -16,6 +16,8 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 
 `--check` 只加载本地配置、本体和工具，不启动设备或调用模型。若系统 Node 版本较低，可用环境变量 `ORA_NODE` 指向可执行文件。首次打开时输入 `/` 选择命令。
 
+启动器会为支持原生代理的 Node.js（22.21+ 或 24+）启用终端的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY`，兼容小写变量。修改代理后请重新启动 ORA。`--check` 显示代理开关状态，具体请求仍受 `NO_PROXY` 影响。设置 `NODE_USE_ENV_PROXY=0` 可关闭自动启用。
+
 本地工程可将 `ORA_ROBOT_DIR` 指向一个可信的[本体目录](robots/README.md)。它优先于 `config.yaml` 的 `robot`，每次只加载其中一个本体。工具集可以在交互启动时拉起配套窗口并采集首帧。首次模型请求等到你输入自然语言指令才发送，携带该时刻重新采集的读数。
 
 ### 模型连接
