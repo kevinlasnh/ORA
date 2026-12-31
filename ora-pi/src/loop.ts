@@ -105,7 +105,7 @@ export class Session {
   }
 
   private requireModel() {
-    if (!this.engine.ready) throw new Error("尚未设置 DEEPSEEK_LOW_API_KEY。请配置环境变量并重启。/help 中的本地命令仍可使用。");
+    if (!this.engine.ready) throw new Error("尚未设置 OPENAI_API_KEY。请配置环境变量并重启。/help 中的本地命令仍可使用。");
   }
 
   async prompt(text: string, signal: AbortSignal) {
@@ -132,7 +132,7 @@ export class Session {
 
   private async runPrompt(text: string, signal: AbortSignal) {
     const submitted: Message = { role: "user", timestamp: Date.now(), content: text };
-    const { context_window, max_output_tokens } = this.config.deepseek;
+    const { context_window, max_output_tokens } = this.config.openai;
     if (estimate([this.system, submitted], this.config.context.image_tokens) + max_output_tokens > context_window) {
       throw new Error("单条指令过长，请缩短后重新提交。此前对话已保留。");
     }
@@ -157,7 +157,7 @@ export class Session {
     const tracker = responseTracker("agent");
     // 直接进入 Pi 循环。无 Coding Session、通用资源加载器、动作审批器或自动纠错脚本。
     await runAgentLoop([instruction(text, frame, this.interrupted)], { messages: [this.system, ...this.history], tools: this.tools }, {
-      model: this.engine.model, reasoning: this.config.deepseek.reasoning,
+      model: this.engine.model, reasoning: this.config.openai.reasoning,
       onProviderStreamEvent: tracker.observe,
       toolExecution: "sequential", convertToLlm: messages => messages,
       prepareRequest: async ({ context }) => {

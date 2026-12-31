@@ -22,20 +22,20 @@ async function main(args: string[]) {
     return console.error("交互会话需要终端。检查安装请运行 ./scripts/ora --check");
   }
   // 版本、帮助和用法错误不需要加载模型客户端、本体或编辑器，避免短命命令反复初始化整个 Pi。
-  const [{ deepSeek }, { configuredProfile }, { Session }] = await Promise.all([
+  const [{ openAI }, { configuredProfile }, { Session }] = await Promise.all([
     import("./model.ts"), import("./profile.ts"), import("./loop.ts"),
   ]);
   const config = readConfig();
   const profile = await configuredProfile(config.robot);
   try {
-    const engine = deepSeek(config);
+    const engine = openAI(config);
     if (args[0] === "--check") {
       const session = new Session(profile, config, engine, () => {});
-      console.log("ORA " + version + " · " + profile.name + " · " + engine.model.id + " / " + config.deepseek.reasoning);
+      console.log("ORA " + version + " · " + profile.name + " · " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning);
       console.log("常驻上下文 " + profile.system.length + " 字符 · 工具 " + session.tools.map(t => t.name).join(", "));
-      console.log("上下文窗口 " + config.deepseek.context_window + " tokens · 自动压缩阈值 " + config.context.compact_after_tokens);
+      console.log("上下文窗口 " + config.openai.context_window + " tokens · 自动压缩阈值 " + config.context.compact_after_tokens);
       console.log("技能 " + ([...profile.skills.keys()].join(", ") || "无"));
-      console.log(engine.ready ? "已设置密钥，未发起请求。" : "未设置 DEEPSEEK_LOW_API_KEY，本地检查可用。");
+      console.log(engine.ready ? "已设置密钥，未发起请求。" : "未设置 OPENAI_API_KEY，本地检查可用。");
       return;
     }
 
@@ -44,7 +44,7 @@ async function main(args: string[]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const filename = join(directory, "ora-" + new Date().toISOString().replaceAll(":", "-") + "-" + process.pid + ".log");
     const log = sessionLog(filename);
-    log("start", profile.name + " · " + engine.model.id + " / " + config.deepseek.reasoning);
+    log("start", profile.name + " · " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning);
     if (profile.set.start) {
       console.log("正在启动 " + profile.name + " …");
       await profile.set.start({ snapshots: config.context.snapshots });

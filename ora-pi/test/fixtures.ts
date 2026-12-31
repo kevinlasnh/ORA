@@ -8,30 +8,30 @@ export type RequestBody = {
   messages: { role: string; content: unknown; reasoning_content?: string; tool_call_id?: string;
     tool_calls?: { id: string; function: { name: string } }[] }[];
   tools?: { function: { name: string } }[];
-  thinking: { type: string };
+  service_tier: string;
+  store: boolean;
   reasoning_effort: string;
-  max_tokens: number;
+  max_completion_tokens: number;
   stream: boolean;
   stream_options: { include_usage: boolean };
 };
 
-// 真实 Pi 客户端生成请求，只在 fetch 边界回放 DeepSeek 的分块数据。
+// 真实 Pi 客户端生成请求，只在 fetch 边界回放 OpenAI Chat Completions 的流式分块。
 // 模拟函数参数跨事件到达，检查并行声明的多个工具能否正确拼接及逐一回传。
 export function responder(next: (body: RequestBody, signal?: AbortSignal | null) => Reply | Promise<Reply>) {
   const requests: RequestBody[] = [];
   const fetch: FetchFunction = async (url, options) => {
-    assert.equal(String(url), "https://api.deepseek.com/chat/completions");
+    assert.equal(String(url), "https://api.openai.com/v1/chat/completions");
     const body = JSON.parse(String(options?.body)) as RequestBody;
     requests.push(body);
     const reply = await next(body, options?.signal);
     const events: object[] = [];
     function chunk(delta: object, finish_reason: string | null = null) {
       events.push({ id: "res-" + requests.length, object: "chat.completion.chunk", model: body.model,
-        // DeepSeek 在含结束原因的最后一个分块返回整次用量。每轮用量不同，便于发现串轮和重复计数。
-        usage: finish_reason ? { prompt_tokens: 100, completion_tokens: requests.length, total_tokens: 100 + requests.length } : null,
+        usage: null,
         choices: [{ index: 0, delta, finish_reason }] });
     }
-    chunk({ role: "assistant", reasoning_content: "fixture-internal" });
+    chunk({ role: "assistant", content: null });
     if (typeof reply === "string") {
       chunk({ content: reply });
       chunk({}, "stop");
@@ -44,6 +44,10 @@ export function responder(next: (body: RequestBody, signal?: AbortSignal | null)
       }
       chunk({}, "tool_calls");
     }
+    // OpenAI 开启流式用量后，最后另有 choices 为空的统计块。模型可能实际以其他等级服务。
+    events.push({ id: "res-" + requests.length, object: "chat.completion.chunk", model: body.model,
+      service_tier: requests.length === 1 ? "fast" : "default", choices: [],
+      usage: { prompt_tokens: 100, completion_tokens: requests.length, total_tokens: 100 + requests.length } });
     return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n", {
       headers: { "Content-Type": "text/event-stream" },
     });

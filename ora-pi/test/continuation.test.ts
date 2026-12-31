@@ -5,12 +5,12 @@ import { readConfig } from "../src/config.ts";
 import { estimate } from "../src/context.ts";
 import { failure, tool, Type } from "../src/contract.ts";
 import { Session } from "../src/loop.ts";
-import { deepSeek } from "../src/model.ts";
+import { openAI } from "../src/model.ts";
 import { loadProfile } from "../src/profile.ts";
 import { instruction } from "../src/tools.ts";
 import { responder } from "./fixtures.ts";
 
-const cfg = readConfig(undefined, {});
+const cfg = readConfig();
 const signal = () => new AbortController().signal;
 const view = { status() {}, print() {}, clear() {}, quit() {} };
 
@@ -18,11 +18,11 @@ test("包含常驻前缀时，449999 不压缩，450000 正好触发，单条超
   const robot = await loadProfile("reference");
   const sample = { timestamp_ms: 1, state: {} };
   robot.set.capture = () => sample;
-  assert.equal(cfg.deepseek.context_window, 500000);
+  assert.equal(cfg.openai.context_window, 500000);
   assert.equal(cfg.context.compact_after_tokens, 450000);
   for (const budget of [449999, 450000]) {
     const mock = responder(body => body.tools ? "收到" : "旧记录");
-    const s = new Session(robot, cfg, deepSeek(cfg, "local", mock.fetch), () => {});
+    const s = new Session(robot, cfg, openAI(cfg, "local", mock.fetch), () => {});
     // 观测编号固定宽度，用一字三字节的中文填充，不依赖本体说明文字是否变长。
     const current = instruction("当前任务", { ...sample, id: "12345678-1" });
     const old = { role: "user" as const, content: "", timestamp: 0 };
@@ -50,7 +50,7 @@ test("服务端用量提前到达阈值时也会压缩，紧随其后的主请�
     if (mock.requests.length > 1) throw new Error("主请求断开");
     return "旧回答";
   });
-  const engine = deepSeek(cfg, "local", async (...args) => {
+  const engine = openAI(cfg, "local", async (...args) => {
     const response = await mock.fetch(...args);
     const data = (await response.text()).replace('"total_tokens":101', '"total_tokens":450000');
     return new Response(data, { headers: response.headers });
@@ -75,7 +75,7 @@ test("摘要截断后保留历史，下一批回执突破预留区时停止请�
     run() { actions++; return { state_changed: true, data: "读".repeat(42000) }; },
   }));
   const mock = responder(body => body.tools ? [{ name: "large_reply", args: {} }] : "半截摘要");
-  const engine = deepSeek(cfg, "local", async (...args) => {
+  const engine = openAI(cfg, "local", async (...args) => {
     const response = await mock.fetch(...args);
     const data = (await response.text()).replace('"finish_reason":"stop"', '"finish_reason":"length"');
     return new Response(data, { headers: response.headers });
@@ -102,7 +102,7 @@ test("自动摘要期间插话，中断摘要且保留原文，新一轮带最�
       signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
     });
   });
-  const s = new Session(await loadProfile("reference"), options, deepSeek(options, "local", mock.fetch), () => {});
+  const s = new Session(await loadProfile("reference"), options, openAI(options, "local", mock.fetch), () => {});
   s.history = [{ role: "user", timestamp: 0, content: "原".repeat(5500) }];
   const commands = new ConsoleSession(s, view);
   const first = commands.submit("拿起来");
@@ -135,7 +135,7 @@ test("动作中插话会停止本批后续工具，保留部分位移回执，�
   }));
   const mock = responder(() => mock.requests.length === 1
     ? [{ name: "motion", args: {} }, { name: "motion", args: {} }] : "已重新观测");
-  const s = new Session(robot, cfg, deepSeek(cfg, "local", mock.fetch), () => {});
+  const s = new Session(robot, cfg, openAI(cfg, "local", mock.fetch), () => {});
   const commands = new ConsoleSession(s, view);
   const running = commands.submit("移动");
   const action = await inFlight;
@@ -166,7 +166,7 @@ test("首帧采集中插话只发送新快照，传递中断事件且两条原�
     return { timestamp_ms: 2, state: "当前读数" };
   };
   const mock = responder(() => "收到");
-  const s = new Session(robot, cfg, deepSeek(cfg, "local", mock.fetch), () => {});
+  const s = new Session(robot, cfg, openAI(cfg, "local", mock.fetch), () => {});
   const commands = new ConsoleSession(s, view);
   const first = commands.submit("拿一下");
   await commands.submit("先只观察");

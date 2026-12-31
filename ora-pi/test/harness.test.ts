@@ -7,12 +7,12 @@ import { readConfig } from "../src/config.ts";
 import { type Receipt, Snapshots } from "../src/tools.ts";
 import { configuredProfile, loadProfile } from "../src/profile.ts";
 import { Session, type Output } from "../src/loop.ts";
-import { credential, deepSeek } from "../src/model.ts";
+import { credential, openAI } from "../src/model.ts";
 import { compact } from "../src/context.ts";
 import { tool, Type } from "../src/contract.ts";
 import { responder, type Reply } from "./fixtures.ts";
 
-const cfg = readConfig(undefined, {});
+const cfg = readConfig();
 const signal = () => new AbortController().signal;
 
 test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐次记录模型错误，图片与深度分流", async () => {
@@ -45,19 +45,22 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   ];
   const mock = responder(() => replies.shift()!);
   const events: Output[] = [];
-  const session = new Session(robot, cfg, deepSeek(cfg, "sk-local", mock.fetch), event => events.push(event));
+  const session = new Session(robot, cfg, openAI(cfg, "sk-local", mock.fetch), event => events.push(event));
   await session.prompt("读数并修改标记", signal());
   const [first, afterTools] = mock.requests;
-  assert.equal(first.model, cfg.deepseek.model);
+  assert.equal(first.model, cfg.openai.model);
   assert.equal(first.stream, true);
   assert.equal(first.stream_options.include_usage, true);
-  assert.equal(first.model, "deepseek-flash");
-  assert.equal(first.max_tokens, 16384);
-  assert.equal(first.thinking.type, "enabled");
+  assert.equal(first.model, "gpt-6.3-astra");
+  assert.equal(first.max_completion_tokens, 16384);
+  assert.equal(first.service_tier, "fast");
+  assert.equal(first.store, false);
+  assert.ok(!("thinking" in first) && !("max_tokens" in first));
   assert.equal(first.reasoning_effort, "low");
   assert.equal(first.messages[0].role, "system");
   assert.equal(first.messages.length, 2);
-  assert.equal(afterTools.messages[2].reasoning_content, "fixture-internal");
+  assert.equal(afterTools.messages[2].reasoning_content, undefined);
+  assert.match(JSON.stringify(afterTools.messages.at(-1)), /data:image\/png;base64,AQID/);
   assert.doesNotMatch(JSON.stringify(events), /fixture-internal/);
   const wire = JSON.stringify(first.messages);
   assert.ok(wire.includes(JSON.stringify(robot.system).slice(1, -1)));
@@ -88,9 +91,9 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   await session.compress(signal());
   assert.equal(session.history.length, 1);
   assert.equal(mock.requests[2].tools, undefined);
-  assert.equal(mock.requests[2].thinking.type, "disabled");
-  assert.equal(mock.requests[2].reasoning_effort, undefined);
-  assert.equal(mock.requests[2].max_tokens, cfg.context.summary_tokens);
+  assert.equal(mock.requests[2].service_tier, "fast");
+  assert.equal(mock.requests[2].reasoning_effort, "low");
+  assert.equal(mock.requests[2].max_completion_tokens, cfg.context.summary_tokens);
   assert.doesNotMatch(JSON.stringify(mock.requests[2]), /sensors\.md|base64|LOCAL_DEPTH_BUFFER|fixture-internal/);
   await session.prompt("继续", signal());
   const responses = events.filter(e => e.kind === "model_response").map(e => e.value);
@@ -98,6 +101,7 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
     ["agent", "res-1", 101, "toolUse"], ["agent", "res-2", 102, "stop"],
     ["compact", "res-3", 103, "stop"], ["agent", "res-4", 104, "stop"],
   ]);
+  assert.deepEqual(responses.map(r => r.service_tier), ["fast", "default", "default", "default"]);
   assert.deepEqual(responses[0].tool_call_ids, records.map(r => r.call_id));
   assert.doesNotMatch(JSON.stringify(mock.requests), /res-1|model_response|total_tokens/);
   assert.deepEqual(mock.requests[3].messages[0], first.messages[0]);
@@ -131,7 +135,7 @@ test("同名工具依本体选择参数，旧快照与 SDK 复用缓冲互相独
   const replies: Reply[] = [[{ name: "label_set", args: { number: 6 } },
     { name: "observation_read", args: { observation_id: a.id } }], "完成"];
   const mock = responder(() => replies.shift()!);
-  const s = new Session(profile, cfg, deepSeek(cfg, "sk-local", mock.fetch), event => {
+  const s = new Session(profile, cfg, openAI(cfg, "sk-local", mock.fetch), event => {
     if (event.kind === "receipt") results.push(event.value);
   });
   await s.prompt("记号", signal());
@@ -149,7 +153,7 @@ test("Pi 在长工具循环中自动压缩，不拆工具回执，失败时保�
     if (!body.tools) return "上一次会话摘要";
     return ++turn === 1 ? "长".repeat(720) : turn === 2 ? [{ name: "observation_capture", args: {} }] : "完成";
   });
-  const s = new Session(profile, auto, deepSeek(auto, "sk-local", mock.fetch), () => {});
+  const s = new Session(profile, auto, openAI(auto, "sk-local", mock.fetch), () => {});
   await s.prompt("第一个任务", signal());
   await s.prompt("新指令", signal());
   assert.ok(s.summaries >= 1);
@@ -163,7 +167,7 @@ test("Pi 在长工具循环中自动压缩，不拆工具回执，失败时保�
   assert.deepEqual(last.messages.filter(m => m.role === "tool").map(m => m.tool_call_id), calls);
   const history = structuredClone(s.history);
   const broken = responder(() => { throw new Error("网络异常"); });
-  await assert.rejects(compact(s.history, cfg.context, deepSeek(cfg, "sk-local", broken.fetch), signal(), true));
+  await assert.rejects(compact(s.history, cfg.context, openAI(cfg, "sk-local", broken.fetch), signal(), true));
   assert.deepEqual(s.history, history);
 });
 
@@ -176,7 +180,7 @@ test("请求只带最近的图像批次，旧帧仍可回读，按实际图像�
   });
   const options = { ...cfg, context: { ...cfg.context, image_batches: 1, image_tokens: 10000, compact_after_tokens: 15000 } };
   const mock = responder(() => "已读");
-  const s = new Session(robot, options, deepSeek(options, "sk-local", mock.fetch), () => {});
+  const s = new Session(robot, options, openAI(options, "sk-local", mock.fetch), () => {});
   await s.prompt("第一帧", signal());
   const first = s.frames.latestId!;
   await s.prompt("第二帧", signal());
@@ -197,7 +201,7 @@ test("自动摘要异常时只保留原历史，不重复执行动作，不丢�
     if (!body.tools) { attempts++; throw new Error("摘要异常"); }
     return ++turns === 1 ? "原始历史".repeat(150) : turns === 2 ? [{ name: "label_set", args: { text: "甲" } }] : "完成";
   });
-  const s = new Session(profile, options, deepSeek(options, "sk-local", mock.fetch), () => {});
+  const s = new Session(profile, options, openAI(options, "sk-local", mock.fetch), () => {});
   await s.prompt("开始", signal());
   await s.prompt("记录新读数", signal());
   assert.equal(attempts, 1);
@@ -235,7 +239,7 @@ test("每个本体有独立的 Card 与技能目录，支持空技能列表，�
   assert.doesNotMatch(a.system, /hidden-entry|mesh.bin|arm-b|旧正文/);
   assert.equal(a.skills.get("a-only")!.read(), "手工更新的正文");
   assert.doesNotMatch(b.system, /arm-a|a-only|skill_load/);
-  const empty = new Session(b, cfg, deepSeek(cfg, ""), () => {});
+  const empty = new Session(b, cfg, openAI(cfg, ""), () => {});
   assert.deepEqual(empty.tools.map(t => t.name), ["observation_capture", "observation_read"]);
   // 外部本体只从显式目录加载。不会把运行配置送进 Card，也不能在静态检查时启动设备。
   const second = join(root, "arm-c");
@@ -260,18 +264,49 @@ test("每个本体有独立的 Card 与技能目录，支持空技能列表，�
   assert.equal((await selected.set.capture()).state, -1);
 });
 
-test("入口沿用本机低档凭据，环境变量优先，损坏的凭据不能通过错误信息泄漏", t => {
-  const home = mkdtempSync(join(tmpdir(), "ora-key-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { ORA_CONFIG_HOME: home };
-  const path = join(home, "pi-auth.json");
-  assert.equal(credential(env), "");
-  writeFileSync(path, JSON.stringify({ "ora:DEEPSEEK_LOW_API_KEY": { type: "api_key", key: "fixture-only" } }));
-  assert.equal(credential(env), "fixture-only");
-  assert.equal(credential({ ...env, DEEPSEEK_LOW_API_KEY: "override" }), "override");
-  assert.doesNotMatch(deepSeek(cfg, credential(env)).redact("包含 fixture-only"), /fixture-only/);
-  writeFileSync(path, "{fixture-only");
-  assert.throws(() => credential(env), error => error instanceof Error && !error.message.includes("fixture-only"));
+test("只读取 OpenAI 的环境密钥，旧密钥和授权目录不会触发请求或回退", async () => {
+  const legacy = { ORA_CONFIG_HOME: "/nonexistent", DEEPSEEK_LOW_API_KEY: "fixture-only" };
+  assert.equal(credential(legacy), "");
+  assert.equal(credential({ OPENAI_API_KEY: "  " }), "");
+  const key = credential({ ...legacy, OPENAI_API_KEY: "  fixture-current  " });
+  assert.equal(key, "fixture-current");
+  assert.doesNotMatch(openAI(cfg, key).redact("包含 fixture-current"), /fixture-current/);
+  const mock = responder(() => "不应调用");
+  const s = new Session(await loadProfile("reference"), cfg, openAI(cfg, credential(legacy), mock.fetch), () => {});
+  await assert.rejects(s.prompt("测试", signal()), /OPENAI_API_KEY/);
+  assert.equal(mock.requests.length, 0);
+});
+
+test("拒绝非官方端点和 Astra 不支持的推理及服务档位", t => {
+  const dir = mkdtempSync(join(tmpdir(), "ora-config-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "config.yaml");
+  for (const [field, value] of [["base_url", "https://example.invalid/v1"], ["reasoning", "none"], ["service_tier", "ultrafast"]]) {
+    writeFileSync(path, JSON.stringify({ ...cfg, openai: { ...cfg.openai, [field]: value } }));
+    assert.throws(() => readConfig(path), new RegExp("openai\\." + field));
+  }
+});
+
+test("Chat Completions 只在授权头发送密钥，流式用量和实际服务等级不跨轮沿用", async () => {
+  const auth = "fixture-current";
+  const mock = responder(() => "已读");
+  const engine = openAI(cfg, auth, async (...args) => {
+    const authHeader = new Headers(args[1]?.headers).get("authorization");
+    assert.equal(authHeader, "Bearer " + auth);
+    assert.doesNotMatch(String(args[1]?.body), /fixture-current|reasoning_content|private-thinking/);
+    const response = await mock.fetch(...args);
+    const data = (await response.text()).replace('"content":null', '"reasoning_content":"private-thinking"')
+      .replace('"service_tier":"default",', '');
+    return new Response(data, { headers: response.headers });
+  });
+  const events: Output[] = [];
+  const s = new Session(await loadProfile("reference"), cfg, engine, event => events.push(event));
+  await s.prompt("查看", signal());
+  await s.prompt("再看", signal());
+  const reports = events.filter(e => e.kind === "model_response");
+  assert.deepEqual(reports.map(e => e.value.service_tier), ["fast", null]);
+  assert.deepEqual(reports.map(e => e.value.total_tokens), [101, 102]);
+  assert.doesNotMatch(JSON.stringify(events), /fixture-current|private-thinking/);
 });
 
 test("工具批次中途取消，已执行动作不重复，未执行动作与异常都生成回执，下一条指令仍可用", async () => {
@@ -290,7 +325,7 @@ test("工具批次中途取消，已执行动作不重复，未执行动作与�
     { name: "label_set", args: { text: "不应执行" } }], "已恢复"];
   const mock = responder(() => replies.shift()!);
   const records: Receipt[] = [];
-  const s = new Session(profile, cfg, deepSeek(cfg, "local", mock.fetch), e => {
+  const s = new Session(profile, cfg, openAI(cfg, "local", mock.fetch), e => {
     if (e.kind === "receipt") records.push(e.value);
   });
   await assert.rejects(s.prompt("测试取消", controller.signal), { name: "AbortError" });
@@ -313,9 +348,9 @@ test("动作成功后网络中断，下次指令能看到原回执，不自动�
     if (mock.requests.length === 2) throw new Error("模拟工具后断线");
     return "恢复";
   });
-  const s = new Session(profile, cfg, deepSeek(cfg, "local", mock.fetch), () => {});
+  const s = new Session(profile, cfg, openAI(cfg, "local", mock.fetch), () => {});
   await assert.rejects(s.prompt("执行一次", signal()));
-  assert.deepEqual(s.usage.last, { purpose: "agent", response_id: null, response_model: null,
+  assert.deepEqual(s.usage.last, { purpose: "agent", response_id: null, response_model: null, service_tier: null,
     total_tokens: null, stop_reason: "error", tool_call_ids: [] });
   assert.equal(s.usage.total, 101);
   assert.equal(mock.requests.length, 2);

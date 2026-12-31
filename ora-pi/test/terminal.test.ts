@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { stripTerminalSequences, TuiMainScreen, visibleWidth } from "@earendil-works/pi-tui";
 import { loadProfile } from "../src/profile.ts";
 import { readConfig } from "../src/config.ts";
-import { deepSeek } from "../src/model.ts";
+import { openAI } from "../src/model.ts";
 import { launchTerminal, printable, sessionLog } from "../src/terminal.ts";
 import { Screen, tick, responder } from "./fixtures.ts";
 
-const cfg = readConfig(undefined, {});
+const cfg = readConfig();
 
 test("启动标志缩小且顶部留白，用户消息上下各一行，动效独立于输入框顶边", async t => {
   // 取 Pi 实际排版后的整帧，避开不同终端的增量重绘序列。只推进动画时钟，不依赖机器速度。
@@ -23,7 +23,7 @@ test("启动标志缩小且顶部留白，用户消息上下各一行，动效�
     else process.env.NO_COLOR = noColor;
   });
   const screen = new Screen();
-  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, ""), () => {}, screen);
+  const app = launchTerminal(await loadProfile("reference"), cfg, openAI(cfg, ""), () => {}, screen);
   const ui = start.mock.calls[0].this as TuiMainScreen;
   const render = (width = screen.columns) => ui.render(width);
   const clean = () => render().map(row => stripTerminalSequences(row).trim());
@@ -86,10 +86,10 @@ test("真实 Pi 循环的正文与工具共享一行间隔，思考动效紧贴�
     await hold;
     return "\n\n已获取新读数。\n\n";
   });
-  const engine = deepSeek(cfg, "local", async (...args) => {
+  const engine = openAI(cfg, "local", async (...args) => {
     const response = await mock.fetch(...args);
     if (mock.requests.length > 1) return response;
-    const beforeTool = (await response.text()).replace('"reasoning_content":"fixture-internal"', '"content":"我先检查。"');
+    const beforeTool = (await response.text()).replace('"content":null', '"content":"我先检查。"');
     return new Response(beforeTool, { headers: response.headers });
   });
   const app = launchTerminal(await loadProfile("reference"), cfg, engine, () => {}, screen);
@@ -102,7 +102,7 @@ test("真实 Pi 循环的正文与工具共享一行间隔，思考动效紧贴�
     const match = line.replaceAll(",", "").match(/已用 (\d+) \/ 剩余 (\d+)/);
     assert.ok(match);
     assert.equal(Number(match[1]), app.session.liveSize);
-    assert.equal(Number(match[1]) + Number(match[2]), cfg.deepseek.context_window);
+    assert.equal(Number(match[1]) + Number(match[2]), cfg.openai.context_window);
     return Number(match[1]);
   };
   const initial = usage();
@@ -156,7 +156,7 @@ test("NO_COLOR 下启动标志和用户消息保留图形与缩进，不输出�
     else process.env.NO_COLOR = noColor;
   });
   const screen = new Screen();
-  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, ""), () => {}, screen);
+  const app = launchTerminal(await loadProfile("reference"), cfg, openAI(cfg, ""), () => {}, screen);
   t.after(() => app.commands.quit());
   screen.submit("/status");
   const rows = (start.mock.calls[0].this as TuiMainScreen).render(screen.columns);
@@ -169,7 +169,7 @@ test("用 Pi 编辑器逐项操作斜杠菜单、参数补全、方向键、历�
   const robot = await loadProfile("reference");
   const terminal = new Screen();
   const logs: string[] = [];
-  const ui = launchTerminal(robot, cfg, deepSeek(cfg, ""), (_, t) => logs.push(t), terminal);
+  const ui = launchTerminal(robot, cfg, openAI(cfg, ""), (_, t) => logs.push(t), terminal);
   const check = async (input: string, expected: RegExp) => {
     const offset = logs.length;
     terminal.submit(input);
@@ -225,7 +225,7 @@ test("用 Pi 编辑器逐项操作斜杠菜单、参数补全、方向键、历�
     await check("!echo", /不执行 Shell/);
     await check("/compact", /尚无/);
     await check("/stop", /无运行/);
-    await check("现在能看到什么", /未设置 DEEPSEEK_LOW_API_KEY/);
+    await check("现在能看到什么", /未设置 OPENAI_API_KEY/);
     await check("/clear", /已清空/);
     assert.equal(ui.session.frames.latestId, undefined);
     await check("/quit extra", /命令参数不符/);
@@ -244,7 +244,7 @@ test("按本体能力显示控制权菜单，交还时清理快照，重新接�
   const screen = new Screen();
   const mock = responder(() => "不应调用");
   const logs: string[] = [];
-  const ui = launchTerminal(profile, cfg, deepSeek(cfg, "sk-local", mock.fetch), (_, t) => logs.push(t), screen);
+  const ui = launchTerminal(profile, cfg, openAI(cfg, "sk-local", mock.fetch), (_, t) => logs.push(t), screen);
   try {
     const menu = await ui.commands.autocomplete().getSuggestions(["/"], 0, 1, { signal: new AbortController().signal });
     assert.ok(["/manual", "/resume"].every(name => menu!.items.some(item => item.value === name)));
@@ -282,7 +282,7 @@ for (const stop of ["Esc", "Ctrl+C", "/stop"]) {
   test("接续前用 " + stop + " 同时取消新旧请求，不再启动下一次观测", async t => {
     const terminal = new Screen();
     const { ready, mock } = interruptedRequest();
-    const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
+    const app = launchTerminal(await loadProfile("reference"), cfg, openAI(cfg, "sk-local", mock.fetch),
       () => {}, terminal);
     t.after(() => app.commands.quit());
     const running = app.commands.submit("运行");
@@ -303,7 +303,7 @@ test("取消模型请求后下一轮能正常执行，手动压缩后可清空�
   const terminal = new Screen();
   const logs: string[] = [];
   const { ready, mock } = interruptedRequest();
-  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
+  const app = launchTerminal(await loadProfile("reference"), cfg, openAI(cfg, "sk-local", mock.fetch),
     (_, text) => logs.push(text), terminal);
   t.after(() => app.commands.quit());
   const running = app.commands.submit("运行");
@@ -326,7 +326,7 @@ test("取消模型请求后下一轮能正常执行，手动压缩后可清空�
   terminal.input("\x04");
   await app.done;
   assert.ok(terminal.stopped);
-  assert.ok(!printable("DEEPSEEK_LOW_API_KEY=example\x1b[31m").includes("example"));
+  assert.ok(!printable("OPENAI_API_KEY=example\x1b[31m").includes("example"));
 });
 
 test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半途断流，保留脱敏与日志权限", async t => {
@@ -334,7 +334,7 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "session.log");
   const chunk = (id: string, finish: boolean, total?: number) => ({
-    id, model: "returned-model", choices: [{ index: 0, finish_reason: finish ? "stop" : null,
+    id, model: "returned-model", service_tier: finish ? "fast" : null, choices: [{ index: 0, finish_reason: finish ? "stop" : null,
       delta: finish ? {} : { role: "assistant", reasoning_content: "private-reasoning", content: "收到" } }],
     // 故意让分项和总量不同。如果误用 Pi 重算值或把多块用量相加，读回断言应失败。
     usage: total === undefined ? null : { prompt_tokens: 10, completion_tokens: 6, total_tokens: total },
@@ -345,7 +345,7 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
     [chunk("r3", false), chunk("r3", true)],
     [chunk("r4-fixture-secret", false)],
   ];
-  const engine = deepSeek(cfg, "fixture-secret", async () => new Response(
+  const engine = openAI(cfg, "fixture-secret", async () => new Response(
     replies.shift()!.map(value => "data: " + JSON.stringify(value) + "\n\n").join("") + "data: [DONE]\n\n",
     { headers: { "Content-Type": "text/event-stream" } }));
   const app = launchTerminal(await loadProfile("reference"), cfg, engine, sessionLog(path), new Screen());
@@ -361,6 +361,9 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
       ["r3", null, "agent", "stop"], ["r4-[已隐藏]", null, "agent", "error"],
     ]);
     assert.ok(records.every(r => r.response_model === "returned-model"));
+    assert.deepEqual(records.map(r => r.service_tier), ["fast", "fast", "fast", null]);
+    assert.match(rows.at(-1).text, /gpt-6\.3-astra · fast · low/);
+    assert.match(rows.at(-1).text, /服务端等级 未返回/);
     assert.match(rows.at(-1).text, /模型请求 4 次 · 已知用量 42 tokens · 用量缺失 2 次/);
     assert.match(rows.at(-1).text, /最近响应 ID r4-\[已隐藏\] · 用量未返回/);
   } finally { app.commands.quit(); await app.done; }
@@ -371,7 +374,7 @@ test("输入新指令同步回显并打断模型，接续后不覆盖旧回复�
   const screen = new Screen();
   const { ready, mock } = interruptedRequest();
   const messages: string[] = [];
-  const app = launchTerminal(await loadProfile("reference"), cfg, deepSeek(cfg, "sk-local", mock.fetch),
+  const app = launchTerminal(await loadProfile("reference"), cfg, openAI(cfg, "sk-local", mock.fetch),
     (kind, text) => { if (kind === "user") messages.push(text); }, screen);
   t.after(() => app.commands.quit());
   const prompt = app.commands.submit("第一条");

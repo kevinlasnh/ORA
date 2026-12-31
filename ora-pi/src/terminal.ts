@@ -48,10 +48,10 @@ function logo() {
 
 // 模型输出、工具文本和用户输入可能包含终端控制序列。显示和写 .log 前统一清理。
 export function printable(text: string) {
-  const key = process.env.DEEPSEEK_LOW_API_KEY?.trim();
+  const key = process.env.OPENAI_API_KEY?.trim();
   const safe = key ? text.replaceAll(key, "[已隐藏]") : text;
   return stripTerminalSequences(safe).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
-    .replace(/\bsk-[\w-]{8,}/g, "[已隐藏]").replace(/(DEEPSEEK_LOW_API_KEY\s*=\s*)\S+/gi, "$1[已隐藏]");
+    .replace(/\bsk-[\w-]{8,}/g, "[已隐藏]").replace(/((?:OPENAI_API_KEY|DEEPSEEK_LOW_API_KEY)\s*=\s*)\S+/gi, "$1[已隐藏]");
 }
 
 type Log = (kind: string, text: string, response?: ModelResponse) => void;
@@ -146,6 +146,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
       return log(event.kind, r.purpose === "agent" ? "模型请求" : "历史压缩", {
         ...r, response_id: r.response_id && safeText(r.response_id),
         response_model: r.response_model && safeText(r.response_model),
+        service_tier: r.service_tier && safeText(r.service_tier),
         tool_call_ids: r.tool_call_ids.map(safeText),
       });
     }
@@ -205,7 +206,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     invalidate() {},
     render(width) {
       const name = " ORA  " + version + "    " + profile.name;
-      const details = "   ·   " + engine.model.id + " / " + config.deepseek.reasoning;
+      const details = "   ·   " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning;
       return [...mark(width, terminal.rows), title(truncateToWidth(name + details, width))];
     },
   };
@@ -213,9 +214,9 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
     invalidate() {},
     render(width) {
       const state = commands.busy ? "Enter 插入新指令 · Esc 取消"
-        : commands.manualControl ? "操作员控制 · /resume 接管" : engine.ready ? "就绪" : "未配置 DEEPSEEK_LOW_API_KEY";
+        : commands.manualControl ? "操作员控制 · /resume 接管" : engine.ready ? "就绪" : "未配置 OPENAI_API_KEY";
       const used = session.liveSize;
-      const remaining = Math.max(0, config.deepseek.context_window - used);
+      const remaining = Math.max(0, config.openai.context_window - used);
       const context = "已用 " + numberFormat.format(used) + " / 剩余 " + numberFormat.format(remaining);
       const tools = "工具 " + session.calls + "  失败 " + session.errors;
       // 并排打开仿真窗口时优先保留两个数字。逐档缩短提示，不能截到只剩斜杠的一侧。
@@ -261,7 +262,7 @@ export function launchTerminal(profile: Profile, config: Config, engine: Engine,
   print("输入指令，或输入 / 选择命令。Tab 补全，↑↓ 选择，Enter 提交。", "info");
   if (profile.name === "reference") print("本地参考本体 · 时钟与内存标记 · 未连接机器人", "info");
   if (profile.set.setControl) print("Agent 控制 · /manual 交给操作员 · /resume 接管 · /observe 查看读数", "info");
-  if (!engine.ready) print("可直接用 /observe 查看读数。模型对话需要配置 DEEPSEEK_LOW_API_KEY 后重启。", "warn");
+  if (!engine.ready) print("可直接用 /observe 查看读数。模型对话需要配置 OPENAI_API_KEY 后重启。", "warn");
   ui.start();
   return { commands, session, done };
 }

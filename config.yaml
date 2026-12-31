@@ -1,9 +1,10 @@
 # 启动只加载这一份本体目录。reference 仅有进程内读数和标记，无设备连接和固定场景。
 robot: reference
-deepseek:
-  # 沿用 ORA 的 DeepSeek Flash Low 16K 配置。凭据只从本机读取，不写进这里。
-  base_url: https://api.deepseek.com
-  model: deepseek-flash
+openai:
+  # Fast 是请求服务等级。主循环和摘要都使用 Astra 的最低固定推理档位，密钥只从进程环境读取。
+  base_url: https://api.openai.com/v1
+  model: gpt-6.3-astra
+  service_tier: fast
   reasoning: low
   context_window: 500000
   max_output_tokens: 16384

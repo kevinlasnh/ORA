@@ -20,11 +20,11 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 
 ### 模型连接
 
-[config.yaml](config.yaml) 沿用 DeepSeek Flash 的低思考档，启用流式对话，每次最多输出 16,384 tokens。可用 `DEEPSEEK_MODEL_ID` 与 `DEEPSEEK_BASE_URL` 覆盖型号和地址。兼容 [DeepSeek 思考模式与工具调用](https://api-docs.deepseek.com/guides/thinking_mode/)。
+[config.yaml](config.yaml) 使用 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，模型 ID 为 `gpt-6.3-astra`，固定推理强度为最低档 `low`。主对话与摘要均请求 [Fast 模式](https://developers.openai.com/api/docs/guides/fast-mode)，每次最多输出 16,384 tokens。Fast 计费高于标准档，实际服务等级以响应为准。
 
-1. 优先读取环境变量 `DEEPSEEK_LOW_API_KEY`。
-2. 如未设置，读取旧版 ORA 的 `pi-auth.json` 中名为 `ora:DEEPSEEK_LOW_API_KEY` 的条目。目录依次取 `$ORA_CONFIG_HOME`、`$XDG_CONFIG_HOME/ora`、`~/.config/ora`。
-3. 没有密钥时仍能查看本体、工具和技能、采集快照。自然语言指令及有历史时的压缩会调用模型，可能产生费用。凭据请保存在仓库外。
+仅从启动 ORA 的进程环境读取 `OPENAI_API_KEY`。请让个人保险库或其他密钥管理器将变量注入启动终端。不要在对话、日志或仓库配置中粘贴密钥。通过 `--check` 可检查进程是否读到密钥，网络访问和账户权限需另行核验。
+
+缺少密钥时仍能查看本体、工具和技能、采集快照。自然语言指令及有历史时的压缩会调用模型，可能产生费用。首次请求会把已选的公开观测与本体资料发送到 OpenAI。
 
 ### 三分钟试用
 
@@ -37,7 +37,7 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 | 命令 | 功能 |
 | --- | --- |
 | `/help` | 显示本会话支持的命令和按键 |
-| `/status` | 查看最近响应 ID 和用量、累计 token、缺报次数、本体、模型、快照、窗口占用估算、压缩阈值与工具统计 |
+| `/status` | 查看最近响应 ID、实际服务等级和用量、累计 token、缺报次数、本体、模型、快照、窗口占用估算、压缩阈值与工具统计 |
 | `/card` | 显示完整常驻本体资料 |
 | `/tools [名称]` | 查看所有可调用工具或某一工具的参数结构 |
 | `/skills [名称]` | 列出本体技能或本地预览正文，预览不改变对话 |
@@ -58,7 +58,7 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 
 ### 核对每次模型响应
 
-每次模型调用结束后写一条 `model_response`，包含服务端返回的 `response_id`、`response_model`、`total_tokens`，以及用途 `purpose`、结束状态 `stop_reason` 和工具编号 `tool_call_ids`。用这些编号可关联后续 `receipt` 中的 `call_id`。取消或断流也保留已收到的字段，缺失值写 `null`。详见[用量统计](ora-pi/README.md#模型用量)。
+每次模型调用结束后写一条 `model_response`，包含服务端返回的 `response_id`、`response_model`、`service_tier`、`total_tokens`，以及用途 `purpose`、结束状态 `stop_reason` 和工具编号 `tool_call_ids`。用这些编号可关联后续 `receipt` 中的 `call_id`。取消或断流也保留已收到的字段，缺失值写 `null`。详见[用量统计](ora-pi/README.md#模型用量)。
 
 安装了 jq 时，可查看最近写入的会话日志。
 

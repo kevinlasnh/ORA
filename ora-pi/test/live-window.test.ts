@@ -2,11 +2,11 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { readConfig } from "../src/config.ts";
 import { Session, type Output } from "../src/loop.ts";
-import { deepSeek } from "../src/model.ts";
+import { openAI } from "../src/model.ts";
 import { loadProfile } from "../src/profile.ts";
 import { responder, tick } from "./fixtures.ts";
 
-const cfg = readConfig(undefined, {});
+const cfg = readConfig();
 
 test("按 Pi 流式事件更新思考与执行状态，窗口增量不暴露思考，回执和清空后重新校准", async () => {
   // 首次请求逐块放行，让 Pi 处理每个真实的增量事件。后续工具轮和摘要复用本地回放。
@@ -14,7 +14,7 @@ test("按 Pi 流式事件更新思考与执行状态，窗口增量不暴露思�
   const opened = new Promise<ReadableStreamDefaultController<Uint8Array>>(resolve => { open = resolve; });
   const mock = responder(body => body.tools ? "已执行" : "精简历史");
   let first = true;
-  const engine = deepSeek(cfg, "local", async (...args) => {
+  const engine = openAI(cfg, "local", async (...args) => {
     if (!first) return mock.fetch(...args);
     first = false;
     const stream = new ReadableStream<Uint8Array>({ start(output) { open(output); } });
@@ -32,7 +32,7 @@ test("按 Pi 流式事件更新思考与执行状态，窗口增量不暴露思�
   assert.equal(session.thinking, true);
   assert.equal(request, session.size);
   const send = async (delta: object, finish_reason: string | null = null) => {
-    const chunk = { model: cfg.deepseek.model, choices: [{ index: 0, delta, finish_reason }] };
+    const chunk = { model: cfg.openai.model, choices: [{ index: 0, delta, finish_reason }] };
     out.enqueue(Buffer.from("data: " + JSON.stringify(chunk) + "\n\n"));
     await tick();
   };
@@ -78,7 +78,7 @@ test("等待首包时取消任务立即退出思考状态，保留已提交的�
     signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
     enter();
   }));
-  const session = new Session(await loadProfile("reference"), cfg, deepSeek(cfg, "local", mock.fetch), () => {});
+  const session = new Session(await loadProfile("reference"), cfg, openAI(cfg, "local", mock.fetch), () => {});
   const running = session.prompt("等待", controller.signal);
   await started;
   assert.equal(session.thinking, true);
