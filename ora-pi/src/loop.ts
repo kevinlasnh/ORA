@@ -154,7 +154,7 @@ export class Session {
     };
     let problem: string | undefined;
     let deferSummary = false;
-    const tracker = responseTracker("agent");
+    const tracker = responseTracker("agent", this.engine.transport);
     // 直接进入 Pi 循环。无 Coding Session、通用资源加载器、动作审批器或自动纠错脚本。
     await runAgentLoop([instruction(text, frame, this.interrupted)], { messages: [this.system, ...this.history], tools: this.tools }, {
       model: this.engine.model, reasoning: this.config.openai.reasoning,
@@ -197,7 +197,7 @@ export class Session {
       },
       finishTurn: ({ context, message, toolResults, newMessages }) => {
         if (message.stopReason === "error" || message.stopReason === "aborted") {
-          problem = message.errorMessage || "本次模型请求未完成";
+          problem = this.engine.transport?.report?.failure || message.errorMessage || "本次模型请求未完成";
           return;
         }
         // 在每次工具批次完成时提交历史。下一次 API 请求失败不能抹掉已经产生的动作回执。

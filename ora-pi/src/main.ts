@@ -6,12 +6,13 @@ const help = [
   "ORA " + version + " · Robot Agent Harness",
   "./scripts/ora            打开配置所选本体的交互终端",
   "./scripts/ora --check    只检查配置、本体与工具注册，不调用模型",
+  "./scripts/ora --check-network  经当前网络查询模型信息，不启动本体、不生成内容",
   "./scripts/ora --version  查看版本",
   "./scripts/ora --help     查看帮助",
 ].join("\n");
 
 async function main(args: string[]) {
-  if (args.length > 1 || (args.length && !["--help", "--version", "--check"].includes(args[0]))) {
+  if (args.length > 1 || (args.length && !["--help", "--version", "--check", "--check-network"].includes(args[0]))) {
     process.exitCode = 1;
     return console.error("不支持的参数。\n" + help);
   }
@@ -22,23 +23,21 @@ async function main(args: string[]) {
     return console.error("交互会话需要终端。检查安装请运行 ./scripts/ora --check");
   }
   // 版本、帮助和用法错误不需要加载模型客户端、本体或编辑器，避免短命命令反复初始化整个 Pi。
-  const [{ openAI }, { configuredProfile }, { Session }] = await Promise.all([
+  const [{ openAI, checkNetwork }, { configuredProfile }, { Session }] = await Promise.all([
     import("./model.ts"), import("./profile.ts"), import("./loop.ts"),
   ]);
   const config = readConfig();
+  if (args[0] === "--check-network") return console.log(await checkNetwork(config));
+  const engine = openAI(config);
   const profile = await configuredProfile(config.robot);
   try {
-    const engine = openAI(config);
     if (args[0] === "--check") {
       const session = new Session(profile, config, engine, () => {});
       console.log("ORA " + version + " · " + profile.name + " · " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning);
       console.log("常驻上下文 " + profile.system.length + " 字符 · 工具 " + session.tools.map(t => t.name).join(", "));
       console.log("上下文窗口 " + config.openai.context_window + " tokens · 自动压缩阈值 " + config.context.compact_after_tokens);
       console.log("技能 " + ([...profile.skills.keys()].join(", ") || "无"));
-      // 只报告启动开关，NO_PROXY 仍可能使个别目标直连。检查期间不访问网络或输出代理地址。
-      if (process.execArgv.includes("--use-env-proxy") || process.env.NODE_USE_ENV_PROXY === "1") {
-        console.log("已启用 Node 环境代理，遵循 NO_PROXY。");
-      }
+      console.log(engine.transport?.description);
       // 来源只用于离线诊断。文件内容、路径和密钥均不进入检查输出。
       const source = process.env.OPENAI_API_KEY?.trim() ? "环境变量" : "pi-auth.json";
       console.log(engine.ready ? "已从 " + source + " 读取密钥，未发起请求。"
@@ -51,7 +50,7 @@ async function main(args: string[]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const filename = join(directory, "ora-" + new Date().toISOString().replaceAll(":", "-") + "-" + process.pid + ".log");
     const log = sessionLog(filename);
-    log("start", profile.name + " · " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning);
+    log("start", profile.name + " · " + engine.model.id + " / " + config.openai.service_tier + " / " + config.openai.reasoning + " · " + engine.transport?.description);
     if (profile.set.start) {
       console.log("正在启动 " + profile.name + " …");
       await profile.set.start({ snapshots: config.context.snapshots });
@@ -72,7 +71,7 @@ async function main(args: string[]) {
     }
     console.log("已退出 ORA · 日志 " + filename);
   } finally {
-    await profile.set.close?.();
+    await Promise.all([profile.set.close?.(), engine.transport?.close()]);
   }
 }
 

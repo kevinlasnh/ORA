@@ -16,7 +16,13 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 
 `--check` 只加载本地配置、本体和工具，不启动设备或调用模型。若系统 Node 版本较低，可用环境变量 `ORA_NODE` 指向可执行文件。首次打开时输入 `/` 选择命令。
 
-启动器会为支持原生代理的 Node.js（22.21+ 或 24+）启用终端的 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY`，兼容小写变量。修改代理后请重新启动 ORA。`--check` 显示代理开关状态，具体请求仍受 `NO_PROXY` 影响。设置 `NODE_USE_ENV_PROXY=0` 可关闭自动启用。
+OpenAI 客户端每次启动按 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 的顺序选择代理，同名变量优先小写。未指定代理时，Linux 下会读取 GNOME 手动启用的本机回环代理。两者都没有时直连。遵循 `NO_PROXY`，`NODE_USE_ENV_PROXY=0` 可显式直连。修改代理设置后重启 ORA 即可，不需要给 Node 另加参数。
+
+可选的联网检查使用与会话相同的网络配置和凭据，只查询模型信息，不启动本体、上传观测或生成内容。成功时显示 HTTP 200 和首包耗时。
+
+```bash
+cd "$HOME/Projects/ORA" && ./scripts/ora --check-network
+```
 
 本地工程可将 `ORA_ROBOT_DIR` 指向一个可信的[本体目录](robots/README.md)。它优先于 `config.yaml` 的 `robot`，每次只加载其中一个本体。工具集可以在交互启动时拉起配套窗口并采集首帧。首次模型请求等到你输入自然语言指令才发送，携带该时刻重新采集的读数。
 
@@ -35,7 +41,7 @@ cd "$HOME/Projects/ORA" && ./scripts/ora
 }
 ```
 
-启动时优先使用非空的 `OPENAI_API_KEY` 环境变量，否则读取本地文件。配置目录依次取 `$ORA_CONFIG_HOME`、`$XDG_CONFIG_HOME/ora`、`~/.config/ora` 中首个已设置的目录，只读取其中的 OpenAI 条目。通过 `--check` 可确认凭据来源，网络访问和账户权限需另行核验。
+启动时优先使用非空的 `OPENAI_API_KEY` 环境变量，否则读取本地文件。配置目录依次取 `$ORA_CONFIG_HOME`、`$XDG_CONFIG_HOME/ora`、`~/.config/ora` 中首个已设置的目录，只读取其中的 OpenAI 条目。通过 `--check` 可确认凭据来源，通过 `--check-network` 核对模型信息读取权限。
 
 缺少密钥时仍能查看本体、工具和技能、采集快照。自然语言指令及有历史时的压缩会调用模型，可能产生费用。首次请求会把已选的公开观测与本体资料发送到 OpenAI。
 

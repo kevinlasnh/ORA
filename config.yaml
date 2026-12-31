@@ -1,14 +1,22 @@
 # 启动只加载这一份本体目录。reference 仅有进程内读数和标记，无设备连接和固定场景。
 robot: reference
 openai:
-  # Fast 是请求服务等级。主循环和摘要都使用 Astra 的最低固定推理档位，密钥只从进程环境读取。
+  # Fast 是请求服务等级。主循环和摘要都使用 Astra 的最低固定推理档位，密钥由环境变量或用户级 pi-auth.json 提供。
   base_url: https://api.openai.com/v1
   model: gpt-6.3-astra
   service_tier: fast
   reasoning: low
   context_window: 500000
   max_output_tokens: 16384
-  timeout_ms: 60000
+  # 两批原生 RGB-D 上传与等待首包共享总时限。连接建立和空闲复用另行限时。
+  timeout_ms: 150000
+  # 仅终端未指定代理时读取本地桌面设置。代理握手与本地配置读取分别限时。
+  desktop_timeout_ms: 1000
+  connect_timeout_ms: 10000
+  keep_alive_ms: 20000
+  # 仅在尚未交齐请求体的瞬时网络故障下重建连接。完整请求、工具和响应流不重放。
+  connect_attempts: 3
+  reconnect_delay_ms: 600
 context:
   # 每次主请求前按含常驻前缀的用量判断。只整理历史，留出输出空间并保留最近的完整工具批次。
   compact_after_tokens: 450000

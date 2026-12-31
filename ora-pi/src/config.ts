@@ -16,6 +16,11 @@ export interface Config {
     context_window: number;
     max_output_tokens: number;
     timeout_ms: number;
+    desktop_timeout_ms: number;
+    connect_timeout_ms: number;
+    keep_alive_ms: number;
+    connect_attempts: number;
+    reconnect_delay_ms: number;
   };
   context: {
     compact_after_tokens: number;
@@ -41,7 +46,8 @@ export function readConfig(path = join(root, "config.yaml")): Config {
   // 单一 OpenAI 入口，禁止旧的模型网关变量改写接收机器人观测或密钥的地址。
   requireField(cfg.openai.base_url === "https://api.openai.com/v1", "openai.base_url");
   for (const [group, keys] of Object.entries({
-    openai: ["context_window", "max_output_tokens", "timeout_ms"],
+    openai: ["context_window", "max_output_tokens", "timeout_ms", "desktop_timeout_ms", "connect_timeout_ms",
+      "keep_alive_ms", "connect_attempts", "reconnect_delay_ms"],
     context: ["compact_after_tokens", "keep_recent_tokens", "summary_tokens", "snapshots", "image_tokens", "image_batches"],
     terminal: ["spinner_ms", "menu_rows", "history_lines"],
   })) {
@@ -50,6 +56,7 @@ export function readConfig(path = join(root, "config.yaml")): Config {
       requireField(Number.isSafeInteger(value) && value > 0, group + "." + key);
     }
   }
+  requireField(cfg.openai.connect_timeout_ms <= cfg.openai.timeout_ms, "openai.connect_timeout_ms");
   requireField(cfg.context.keep_recent_tokens + cfg.context.summary_tokens < cfg.context.compact_after_tokens,
     "context.keep_recent_tokens + context.summary_tokens 必须小于 context.compact_after_tokens");
   // 到达自动摘要阈值时，仍应有余量完成一次正常输出。摘要使用同一个模型的输出上限。

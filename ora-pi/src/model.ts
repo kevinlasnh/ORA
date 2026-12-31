@@ -5,8 +5,10 @@ import { stream } from "@earendil-works/pi-ai/api/openai-responses";
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Config } from "./config.ts";
+import { ModelTransport, type NetworkReport } from "./transport.ts";
 
 export interface Engine {
+  transport?: ModelTransport;
   model: Model<"openai-responses">;
   stream: StreamFn;
   ready: boolean;
@@ -14,6 +16,7 @@ export interface Engine {
 }
 
 export interface ModelResponse {
+  network?: NetworkReport;
   purpose: "agent" | "compact";
   response_id: string | null;
   response_model: string | null;
@@ -25,7 +28,7 @@ export interface ModelResponse {
 
 // Pi 会重新计算 totalTokens，且无用量时初始化为 0。只取服务端实际返回的字段，
 // 每个流结束时结算一次，既不累加重复分块，也不缓存正文、推理内容或请求头。
-export function responseTracker(purpose: ModelResponse["purpose"]) {
+export function responseTracker(purpose: ModelResponse["purpose"], transport?: ModelTransport) {
   let id: string | null = null;
   let model: string | null = null;
   let tier: string | null = null;
@@ -45,6 +48,7 @@ export function responseTracker(purpose: ModelResponse["purpose"]) {
     },
     finish(message: AssistantMessage): ModelResponse {
       const result = {
+        ...(transport?.report ? { network: { ...transport.report } } : {}),
         purpose, response_id: id, response_model: model, service_tier: tier,
         total_tokens: tokens, stop_reason: message.stopReason,
         tool_call_ids: message.content.flatMap(part => part.type === "toolCall" ? [part.id] : []),
@@ -75,6 +79,8 @@ export function credential(env: NodeJS.ProcessEnv = process.env): string {
 
 export function openAI(config: Config, apiKey = credential(), fetch?: typeof globalThis.fetch): Engine {
   const cfg = config.openai;
+  // 离线回放可注入纯本地 fetch。生产会话和历史摘要共用同一条代理连接。
+  const transport = fetch ? undefined : new ModelTransport(cfg);
   const model: Engine["model"] = {
     provider: "openai", api: "openai-responses", baseUrl: cfg.base_url,
     id: cfg.model, name: cfg.model, input: ["text", "image"], reasoning: true,
@@ -85,13 +91,14 @@ export function openAI(config: Config, apiKey = credential(), fetch?: typeof glo
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
   return {
-    model, ready: Boolean(apiKey),
+    model, transport, ready: Boolean(apiKey),
     redact: text => apiKey ? text.replaceAll(apiKey, "[已隐藏]") : text,
     stream(_, context, options) {
+      if (transport) transport.report = undefined;
       if (!apiKey) throw new Error("未设置 OPENAI_API_KEY。请在 ORA 的 pi-auth.json 或环境变量中配置后重新启动。");
       // Responses 在 store=false 下随历史携带推理签名，工具回执配对由 Pi 处理。
       return stream(model, context, {
-        apiKey, fetch, signal: options?.signal, maxTokens: options?.maxTokens ?? cfg.max_output_tokens,
+        apiKey, fetch: fetch ?? transport?.fetch, signal: options?.signal, maxTokens: options?.maxTokens ?? cfg.max_output_tokens,
         onProviderStreamEvent: options?.onProviderStreamEvent,
         timeoutMs: cfg.timeout_ms, maxRetries: 0, reasoningEffort: cfg.reasoning,
         serviceTier: cfg.service_tier,
@@ -105,4 +112,32 @@ export function openAI(config: Config, apiKey = credential(), fetch?: typeof glo
       });
     },
   };
+}
+
+// 与正式会话共用网络实现和密钥查找顺序。仅查询模型元数据，不生成内容或初始化机器人。
+export async function checkNetwork(config: Config) {
+  const key = credential();
+  if (!key) throw new Error("联网检查需要 OPENAI_API_KEY 或 pi-auth.json。");
+  const cfg = config.openai;
+  const transport = new ModelTransport(cfg);
+  try {
+    const response = await transport.fetch(cfg.base_url + "/models/" + encodeURIComponent(cfg.model), {
+      headers: { Authorization: "Bearer " + key },
+    });
+    if (!response.ok || (await response.json() as { id?: string }).id !== cfg.model) {
+      throw new Error();
+    }
+    return transport.description + " · " + cfg.model + " · HTTP " + response.status
+      + " · 首包 " + transport.report?.headers_ms + " ms · 连接 " + transport.report?.attempts + " 次";
+  } catch {
+    // 错误响应可能包含密钥片段或代理凭据。只保留传输阶段和状态码。
+    const report = transport.report;
+    const status = report?.status;
+    const hint = status === 401 || status === 403 ? "请核对密钥和模型访问权限"
+      : status === 404 ? "未找到所配置的模型" : status ? "未取得有效的模型信息" : "请检查代理与网络配置";
+    throw new Error(transport.description + " · 联网检查失败，"
+      + (report?.failure || (status ? "HTTP " + status + "，" : "") + hint));
+  } finally {
+    await transport.close();
+  }
 }

@@ -8,42 +8,17 @@ if ! command -v "$node_bin" >/dev/null; then
   echo '未找到 Node.js，可通过 ORA_NODE 指定路径。' >&2
   exit 1
 fi
-# 复用版本检查判断运行时支持的开关。预检阶段停用内置代理，防止 Node 在程序启动前
-# 因代理 URL 格式错误而回显含口令的地址。只返回模式名称，不把代理值拼进命令行。
-proxy_mode="$(NODE_USE_ENV_PROXY=0 "$node_bin" -e '
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 19)) {
-    console.error("ORA 需要 Node.js 22.19 或更高版本，可通过 ORA_NODE 指定路径。");
-    process.exit(1);
-  }
-  const env = process.env;
-  const proxies = [env.https_proxy ?? env.HTTPS_PROXY, env.http_proxy ?? env.HTTP_PROXY].filter(Boolean);
-  if (process.argv[1] !== "1" || !proxies.length) process.exit(0);
-  try {
-    for (const proxy of proxies) {
-      if (!["http:", "https:"].includes(new URL(proxy).protocol)) throw new Error();
-    }
-  } catch {
-    console.error("ORA 代理地址无效，请检查 HTTPS_PROXY 和 HTTP_PROXY 的格式。");
-    process.exit(1);
-  }
-  if (process.allowedNodeEnvironmentFlags.has("--use-env-proxy")) process.stdout.write("flag");
-  else if (major === 24) process.stdout.write("env");
-  else console.error("当前 Node 不支持自动使用环境代理，建议使用 Node 22.21+ 或 24+。");
-' -- "${NODE_USE_ENV_PROXY:-1}")"
-for dep in @earendil-works/pi-agent-core @earendil-works/pi-ai @earendil-works/pi-tui yaml; do
+# 由模型客户端管理专用代理连接，避免全局 Node 代理影响本地工具和不同版本的 Node。
+# 显式的 0 仍然表示禁用代理。原生代理若先于程序初始化会把错误 URL 中的口令带到终端。
+if [[ "${NODE_USE_ENV_PROXY:-}" == 1 ]]; then unset NODE_USE_ENV_PROXY; fi
+if ! "$node_bin" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(Number(a<22 || (a===22 && b<19)))'; then
+  echo 'ORA 需要 Node.js 22.19 或更高版本，可通过 ORA_NODE 指定路径。' >&2
+  exit 1
+fi
+for dep in @earendil-works/pi-agent-core @earendil-works/pi-ai @earendil-works/pi-tui undici yaml; do
   if [[ ! -f "ora-pi/node_modules/$dep/package.json" ]]; then
     echo "依赖缺失，请运行 cd $root && npm ci --prefix ora-pi" >&2
     exit 1
   fi
 done
-# Pi 的 OpenAI 客户端默认使用 Node fetch。主进程启用原生环境代理，遵循 NO_PROXY。
-# 24.0 到 24.4 只有环境变量入口。只隐藏内置代理的实验性提示，避免覆盖终端界面。
-node_flags=(--disable-warning=ExperimentalWarning --experimental-strip-types)
-if [[ "$proxy_mode" == flag ]]; then
-  node_flags+=(--use-env-proxy --disable-warning=UNDICI-EHPA)
-elif [[ "$proxy_mode" == env ]]; then
-  export NODE_USE_ENV_PROXY=1
-  node_flags+=(--disable-warning=UNDICI-EHPA)
-fi
-exec "$node_bin" "${node_flags[@]}" ora-pi/src/main.ts "$@"
+exec "$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types ora-pi/src/main.ts "$@"

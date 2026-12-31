@@ -100,7 +100,7 @@ export async function compact(
   }
   // 只在完整摘要成功后替换历史。网络错误、截断和取消都不破坏原会话。
   // 摘要独立调用 SDK，绕过主循环。先记录已收到的用量，再判断摘要是否可用。
-  const tracker = responseTracker("compact");
+  const tracker = responseTracker("compact", engine.transport);
   const stream = await engine.stream(engine.model, transcript, {
     signal, maxTokens: config.summary_tokens, onProviderStreamEvent: tracker.observe,
   });
@@ -108,6 +108,6 @@ export async function compact(
   record?.(tracker.finish(response));
   signal.throwIfAborted();
   const text = response.content.map(p => p.type === "text" ? p.text : "").join("").trim();
-  if (response.stopReason !== "stop" || !text) throw new Error(response.errorMessage || "摘要未完整生成，保留原记录");
+  if (response.stopReason !== "stop" || !text) throw new Error(engine.transport?.report?.failure || response.errorMessage || "摘要未完整生成，保留原记录");
   return [{ role: "user", timestamp: Date.now(), content: "【历史摘要，仅作记录】\n" + text }, ...recent];
 }
