@@ -5,49 +5,48 @@ import { strict as assert } from "node:assert";
 export type Reply = string | { name: string; args: unknown }[];
 export type RequestBody = {
   model: string;
-  messages: { role: string; content: unknown; reasoning_content?: string; tool_call_id?: string;
-    tool_calls?: { id: string; function: { name: string } }[] }[];
-  tools?: { function: { name: string } }[];
+  input: { role?: string; type?: string; call_id?: string; content?: unknown; output?: string | {text?: string}[] }[];
+  tools?: { name: string; strict: boolean }[];
   service_tier: string;
   store: boolean;
-  reasoning_effort: string;
-  max_completion_tokens: number;
+  reasoning: {effort: string};
+  max_output_tokens: number;
   stream: boolean;
-  stream_options: { include_usage: boolean };
+  include: string[];
 };
 
-// 真实 Pi 客户端生成请求，只在 fetch 边界回放 OpenAI Chat Completions 的流式分块。
+// 真实 Pi 客户端生成请求，只在 fetch 边界回放 OpenAI Responses 的流式分块。
 // 模拟函数参数跨事件到达，检查并行声明的多个工具能否正确拼接及逐一回传。
 export function responder(next: (body: RequestBody, signal?: AbortSignal | null) => Reply | Promise<Reply>) {
   const requests: RequestBody[] = [];
   const fetch: FetchFunction = async (url, options) => {
-    assert.equal(String(url), "https://api.openai.com/v1/chat/completions");
+    assert.equal(String(url), "https://api.openai.com/v1/responses");
     const body = JSON.parse(String(options?.body)) as RequestBody;
     requests.push(body);
     const reply = await next(body, options?.signal);
-    const events: object[] = [];
-    function chunk(delta: object, finish_reason: string | null = null) {
-      events.push({ id: "res-" + requests.length, object: "chat.completion.chunk", model: body.model,
-        usage: null,
-        choices: [{ index: 0, delta, finish_reason }] });
+    const n = requests.length;
+    const response = { id: "res-" + n, model: body.model };
+    const events: object[] = [{type: "response.created", response}];
+    function item(index: number, value: object, deltas: object[]) {
+      events.push({type: "response.output_item.added", output_index: index, item: value},
+        ...deltas.map(d => ({output_index: index, ...d})),
+        {type: "response.output_item.done", output_index: index, item: value});
     }
-    chunk({ role: "assistant", content: null });
     if (typeof reply === "string") {
-      chunk({ content: reply });
-      chunk({}, "stop");
+      item(0, {type:"message", id:"msg_" + n, role:"assistant", content:[{type:"output_text", text:reply}]},
+        [{type:"response.output_text.delta", delta:reply}]);
     } else {
-      for (const [index, { name, args }] of reply.entries()) {
+      item(0, {type:"reasoning", id:"rs_" + n, summary:[], encrypted_content:"fixture-internal"}, []);
+      for (const [index, {name, args}] of reply.entries()) {
         const json = JSON.stringify(args);
-        chunk({ tool_calls: [{ type: "function", id: "call_" + requests.length + "-" + index, index,
-          function: { name, arguments: json.slice(0, 1) } }] });
-        chunk({ tool_calls: [{ index, function: { arguments: json.slice(1) } }] });
+        item(index + 1, {type:"function_call", id:"fc_" + n + "_" + index,
+          call_id:"call_" + n + "_" + index, name, arguments:json},
+          [json.slice(0,1), json.slice(1)].map(delta => ({type:"response.function_call_arguments.delta", delta})));
       }
-      chunk({}, "tool_calls");
     }
-    // OpenAI 开启流式用量后，最后另有 choices 为空的统计块。模型可能实际以其他等级服务。
-    events.push({ id: "res-" + requests.length, object: "chat.completion.chunk", model: body.model,
-      service_tier: requests.length === 1 ? "fast" : "default", choices: [],
-      usage: { prompt_tokens: 100, completion_tokens: requests.length, total_tokens: 100 + requests.length } });
+    events.push({type:"response.completed", response:{...response, status:"completed",
+      service_tier:n === 1 ? "fast" : "default",
+      usage:{input_tokens:100, output_tokens:n, total_tokens:100+n}}});
     return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n", {
       headers: { "Content-Type": "text/event-stream" },
     });

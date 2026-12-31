@@ -31,8 +31,8 @@ test("包含常驻前缀时，449999 不压缩，450000 正好触发，单条超
     await s.prompt("当前任务", signal());
     assert.equal(s.summaries, Number(budget === 450000));
     const main = mock.requests.at(-1)!;
-    assert.equal(main.messages[0].content, robot.system);
-    assert.match(JSON.stringify(main.messages.at(-1)), /当前任务/);
+    assert.equal(main.input[0].content, robot.system);
+    assert.match(JSON.stringify(main.input.at(-1)), /当前任务/);
     if (s.summaries) {
       assert.doesNotMatch(JSON.stringify(mock.requests[0]), /当前任务|sensors\.md/);
       assert.ok(s.size < cfg.context.keep_recent_tokens);
@@ -74,10 +74,16 @@ test("摘要截断后保留历史，下一批回执突破预留区时停止请�
     name: "large_reply", description: "大回执", parameters: Type.Object({}),
     run() { actions++; return { state_changed: true, data: "读".repeat(42000) }; },
   }));
-  const mock = responder(body => body.tools ? [{ name: "large_reply", args: {} }] : "半截摘要");
+  const mock = responder(body => {
+    if (actions && body.tools) throw new Error("摘要截断后不应再次请求工具");
+    return body.tools ? [{ name: "large_reply", args: {} }] : "半截摘要";
+  });
   const engine = openAI(cfg, "local", async (...args) => {
     const response = await mock.fetch(...args);
-    const data = (await response.text()).replace('"finish_reason":"stop"', '"finish_reason":"length"');
+    // 仅模拟摘要达到输出上限，保留工具响应的正常完成事件。
+    const raw = await response.text();
+    const data = mock.requests.at(-1)?.tools ? raw : raw.replace("response.completed", "response.incomplete")
+      .replace('"status":"completed"', '"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}');
     return new Response(data, { headers: response.headers });
   });
   const s = new Session(robot, cfg, engine, () => {});
@@ -113,7 +119,7 @@ test("自动摘要期间插话，中断摘要且保留原文，新一轮带最�
   assert.equal(s.summaries, 1);
   assert.equal(mock.requests.length, 3);
   assert.match(JSON.stringify(mock.requests[1]), /原原原/);
-  assert.match(JSON.stringify(mock.requests[2].messages), /旧任务摘要.*拿起来.*改用左手/);
+  assert.match(JSON.stringify(mock.requests[2].input), /旧任务摘要.*拿起来.*改用左手/);
   assert.match(s.frames.latestId!, /-2$/);
 });
 
@@ -149,8 +155,8 @@ test("动作中插话会停止本批后续工具，保留部分位移回执，�
   assert.equal(calls, 1);
   assert.equal(mock.requests.length, 2);
   assert.equal(s.cancelled, 2);
-  const messages = mock.requests[1].messages;
-  assert.deepEqual(messages.filter(m => m.role === "tool").map(m => JSON.parse(String(m.content)).state_changed), [true, false]);
+  const messages = mock.requests[1].input;
+  assert.deepEqual(messages.filter(m => m.type === "function_call_output").map(m => JSON.parse(String(m.output)).state_changed), [true, false]);
   assert.match(JSON.stringify(messages.at(-1)), /先别动.*只看位置.*previous_request_interrupted/);
   assert.match(s.frames.latestId!, /-2$/);
 });
@@ -172,7 +178,7 @@ test("首帧采集中插话只发送新快照，传递中断事件且两条原�
   await commands.submit("先只观察");
   await first;
   assert.equal(mock.requests.length, 1);
-  const transcript = JSON.stringify(mock.requests[0].messages);
+  const transcript = JSON.stringify(mock.requests[0].input);
   assert.deepEqual(transcript.match(/拿一下|先只观察/g), ["拿一下", "先只观察"]);
   assert.match(transcript, /当前读数.*previous_request_interrupted/);
   assert.doesNotMatch(transcript, /已作废/);

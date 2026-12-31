@@ -89,7 +89,12 @@ test("真实 Pi 循环的正文与工具共享一行间隔，思考动效紧贴�
   const engine = openAI(cfg, "local", async (...args) => {
     const response = await mock.fetch(...args);
     if (mock.requests.length > 1) return response;
-    const beforeTool = (await response.text()).replace('"content":null', '"content":"我先检查。"');
+    const item = {type:"message", id:"msg_intro", content:[{type:"output_text",text:"我先检查。"}]};
+    const beforeTool = [
+      {type:"response.output_item.added", output_index:0, item},
+      {type:"response.output_text.delta", output_index:0, delta:"我先检查。"},
+      {type:"response.output_item.done", output_index:0, item},
+    ].map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + await response.text();
     return new Response(beforeTool, { headers: response.headers });
   });
   const app = launchTerminal(await loadProfile("reference"), cfg, engine, () => {}, screen);
@@ -334,10 +339,9 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "session.log");
   const chunk = (id: string, finish: boolean, total?: number) => ({
-    id, model: "returned-model", service_tier: finish ? "fast" : null, choices: [{ index: 0, finish_reason: finish ? "stop" : null,
-      delta: finish ? {} : { role: "assistant", reasoning_content: "private-reasoning", content: "收到" } }],
-    // 故意让分项和总量不同。如果误用 Pi 重算值或把多块用量相加，读回断言应失败。
-    usage: total === undefined ? null : { prompt_tokens: 10, completion_tokens: 6, total_tokens: total },
+    type: finish ? "response.completed" : "response.created",
+    response: {id, model:"returned-model", status:"completed", service_tier:finish ? "fast" : null,
+      usage:total === undefined ? null : {input_tokens:10, output_tokens:6, total_tokens:total}},
   });
   const replies = [
     [chunk("r1", false, 3), chunk("r1", true, 42)],
@@ -346,7 +350,9 @@ test("逐次落盘响应 ID 和服务端总量，分辨零用量、缺报与半�
     [chunk("r4-fixture-secret", false)],
   ];
   const engine = openAI(cfg, "fixture-secret", async () => new Response(
-    replies.shift()!.map(value => "data: " + JSON.stringify(value) + "\n\n").join("") + "data: [DONE]\n\n",
+    replies.shift()!.flatMap(value => value.type === "response.created" ? [value,
+      {type:"response.output_item.done", output_index:0, item:{type:"reasoning",id:"rs_1",summary:[],encrypted_content:"private-reasoning"}},
+      {type:"response.output_item.done", output_index:1, item:{type:"message",id:"msg_1",content:[{type:"output_text",text:"收到"}]}}] : [value]).map(value => "data: " + JSON.stringify(value) + "\n\n").join("") + "data: [DONE]\n\n",
     { headers: { "Content-Type": "text/event-stream" } }));
   const app = launchTerminal(await loadProfile("reference"), cfg, engine, sessionLog(path), new Screen());
   try {
@@ -388,7 +394,7 @@ test("输入新指令同步回显并打断模型，接续后不覆盖旧回复�
   await prompt;
   assert.deepEqual(messages, ["第一条", "第二条", "第三条"]);
   assert.equal(mock.requests.length, 2);
-  assert.match(JSON.stringify(mock.requests[1].messages), /第二条.*第三条/);
+  assert.match(JSON.stringify(mock.requests[1].input), /第二条.*第三条/);
   assert.match(app.session.frames.latestId!, /-2$/);
   const rows = (start.mock.calls[0].this as TuiMainScreen).render(screen.columns);
   const text = rows.map(row => stripTerminalSequences(row).trim()).join("\n");

@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { stream } from "@earendil-works/pi-ai/api/openai-completions";
+import { stream } from "@earendil-works/pi-ai/api/openai-responses";
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Config } from "./config.ts";
 
 export interface Engine {
-  model: Model<"openai-completions">;
+  model: Model<"openai-responses">;
   stream: StreamFn;
   ready: boolean;
   redact(text: string): string;
@@ -33,7 +33,9 @@ export function responseTracker(purpose: ModelResponse["purpose"]) {
   return {
     observe(data: unknown) {
       if (!data || typeof data !== "object") return;
-      const chunk = data as { id?: unknown; model?: unknown; service_tier?: unknown; usage?: { total_tokens?: unknown } | null };
+      // Responses 流的创建、完成和中断事件把服务端统计放在 response 内。
+      if (!("response" in data) || !data.response) return;
+      const chunk = data.response as { id?: unknown; model?: unknown; service_tier?: unknown; usage?: { total_tokens?: unknown } | null };
       if (typeof chunk.id === "string" && chunk.id.trim()) id ??= chunk.id;
       if (typeof chunk.model === "string" && chunk.model.trim()) model ??= chunk.model;
       // Fast 可能由服务端降档。只记响应中的实际等级，缺报时保留 null。
@@ -74,12 +76,11 @@ export function credential(env: NodeJS.ProcessEnv = process.env): string {
 export function openAI(config: Config, apiKey = credential(), fetch?: typeof globalThis.fetch): Engine {
   const cfg = config.openai;
   const model: Engine["model"] = {
-    provider: "openai", api: "openai-completions", baseUrl: cfg.base_url,
+    provider: "openai", api: "openai-responses", baseUrl: cfg.base_url,
     id: cfg.model, name: cfg.model, input: ["text", "image"], reasoning: true,
     contextWindow: cfg.context_window, maxTokens: cfg.max_output_tokens,
     // 保留本体原有的 system 角色、工具声明与回执配对。由 Pi 按 OpenAI 协议发送图片和流式用量。
-    compat: { supportsDeveloperRole: false, supportsStore: true, supportsUsageInStreaming: true,
-      maxTokensField: "max_completion_tokens", supportsStrictMode: false },
+    compat: { supportsDeveloperRole: false, supportsStrictMode: true },
     // 此字段仅为 Pi 模型描述所需，不把本地占位费率用于账单统计。
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
@@ -88,15 +89,19 @@ export function openAI(config: Config, apiKey = credential(), fetch?: typeof glo
     redact: text => apiKey ? text.replaceAll(apiKey, "[已隐藏]") : text,
     stream(_, context, options) {
       if (!apiKey) throw new Error("未设置 OPENAI_API_KEY。请在 ORA 的 pi-auth.json 或环境变量中配置后重新启动。");
-      // Chat Completions 使用正文与调用编号恢复多轮工具记录，不回传内部推理字段。
-      const messages = context.messages.map(message => message.role === "assistant"
-        ? { ...message, content: message.content.filter(part => part.type !== "thinking") } : message);
-      return stream(model, { ...context, messages }, {
+      // Responses 在 store=false 下随历史携带推理签名，工具回执配对由 Pi 处理。
+      return stream(model, context, {
         apiKey, fetch, signal: options?.signal, maxTokens: options?.maxTokens ?? cfg.max_output_tokens,
         onProviderStreamEvent: options?.onProviderStreamEvent,
         timeoutMs: cfg.timeout_ms, maxRetries: 0, reasoningEffort: cfg.reasoning,
-        // 本版 Pi 的 Chat Completions 适配器没有服务等级选项，在最终请求上只补齐该字段。
-        onPayload: payload => ({ ...payload as object, service_tier: cfg.service_tier }),
+        serviceTier: cfg.service_tier,
+        // 机器人工具有互斥的可选参数，保留原有 JSON Schema，避免服务端默认强制所有字段必填。
+        onPayload(payload) {
+          const body = payload as { tools?: { type: string; strict?: boolean }[]; reasoning?: { summary?: string } };
+          for (const tool of body.tools ?? []) if (tool.type === "function") tool.strict = false;
+          if (body.reasoning) delete body.reasoning.summary;
+          return body;
+        },
       });
     },
   };

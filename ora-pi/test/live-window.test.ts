@@ -31,26 +31,37 @@ test("按 Pi 流式事件更新思考与执行状态，窗口增量不暴露思�
   const request = session.liveSize;
   assert.equal(session.thinking, true);
   assert.equal(request, session.size);
-  const send = async (delta: object, finish_reason: string | null = null) => {
-    const chunk = { model: cfg.openai.model, choices: [{ index: 0, delta, finish_reason }] };
+  const send = async (chunk: object) => {
     out.enqueue(Buffer.from("data: " + JSON.stringify(chunk) + "\n\n"));
     await tick();
   };
-  await send({ role: "assistant", reasoning_content: "隐藏推理" });
+  const thoughtPart = async (output_index: number) => {
+    const item = {type:"reasoning", id:"rs_"+output_index, summary:[]};
+    await send({type:"response.output_item.added", output_index, item});
+    await send({type:"response.reasoning_summary_text.delta", output_index, delta:"隐藏推理"});
+    await send({type:"response.output_item.done", output_index, item});
+  };
+  await thoughtPart(0);
   assert.equal(session.thinking, true);
   assert.ok(session.liveSize > request);
   const thought = session.liveSize;
-  await send({ content: "准备更新" });
+  const message = {type:"message", id:"msg_1", content:[{type:"output_text", text:"准备更新"}]};
+  await send({type:"response.output_item.added", output_index:1, item:message});
+  await send({type:"response.output_text.delta", output_index:1, delta:"准备更新"});
+  await send({type:"response.output_item.done", output_index:1, item:message});
   assert.equal(session.thinking, false);
   assert.ok(session.liveSize > thought);
-  await send({ reasoning_content: "隐藏推理" });
+  await thoughtPart(2);
   assert.equal(session.thinking, true);
   const answer = session.liveSize;
-  await send({ tool_calls: [{ type: "function", id: "call_1", index: 0,
-    function: { name: "label_set", arguments: JSON.stringify({ text: "测试" }) } }] });
+  const item = {type:"function_call", id:"fc_1", call_id:"call_1", name:"label_set", arguments:JSON.stringify({text:"测试"})};
+  await send({type:"response.output_item.added", output_index:3, item});
+  await send({type:"response.function_call_arguments.delta", output_index:3, delta:item.arguments});
   assert.ok(session.liveSize > answer);
   assert.equal(session.thinking, false);
-  await send({}, "tool_calls");
+  await send({type:"response.output_item.done", output_index:3, item});
+  await send({type:"response.completed", response:{status:"completed", id:"resp_1"}});
+
   out.enqueue(Buffer.from("data: [DONE]\n\n"));
   out.close();
   await running;

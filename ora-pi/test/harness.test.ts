@@ -50,24 +50,27 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   const [first, afterTools] = mock.requests;
   assert.equal(first.model, cfg.openai.model);
   assert.equal(first.stream, true);
-  assert.equal(first.stream_options.include_usage, true);
+  assert.equal(first.include.includes("reasoning.encrypted_content"), true);
   assert.equal(first.model, "gpt-6.3-astra");
-  assert.equal(first.max_completion_tokens, 16384);
+  assert.equal(first.max_output_tokens, 16384);
   assert.equal(first.service_tier, "fast");
   assert.equal(first.store, false);
   assert.ok(!("thinking" in first) && !("max_tokens" in first));
-  assert.equal(first.reasoning_effort, "low");
-  assert.equal(first.messages[0].role, "system");
-  assert.equal(first.messages.length, 2);
-  assert.equal(afterTools.messages[2].reasoning_content, undefined);
-  assert.match(JSON.stringify(afterTools.messages.at(-1)), /data:image\/png;base64,AQID/);
+  assert.equal(first.reasoning.effort, "low");
+  assert.equal(first.input[0].role, "system");
+  assert.equal(first.input.length, 2);
+  assert.equal(afterTools.input[2].type, "reasoning");
+  assert.match(JSON.stringify(afterTools.input[2]), /fixture-internal/);
+  assert.ok(!("reasoning_effort" in first));
+  assert.ok(first.tools?.every(tool => tool.strict === false));
+  assert.match(JSON.stringify(afterTools.input), /data:image\/png;base64,AQID/);
   assert.doesNotMatch(JSON.stringify(events), /fixture-internal/);
-  const wire = JSON.stringify(first.messages);
+  const wire = JSON.stringify(first.input);
   assert.ok(wire.includes(JSON.stringify(robot.system).slice(1, -1)));
   assert.ok(!wire.includes(skill.read()));
   assert.match(wire, /data:image\/png;base64,AQID/);
   assert.doesNotMatch(wire, /LOCAL_DEPTH_BUFFER|AGENTS\.md|coding assistant|gpt-|OPENAI_API_KEY/i);
-  assert.deepEqual(first.tools?.map(t => t.function.name).sort(), ["fault", "label_set", "observation_capture", "observation_read", "skill_load"]);
+  assert.deepEqual(first.tools?.map(t => t.name).sort(), ["fault", "label_set", "observation_capture", "observation_read", "skill_load"]);
   assert.equal(session.calls, 7);
   assert.equal(session.errors, 4);
   assert.equal(session.failures.get("label_set · tool_call_error"), 1);
@@ -80,20 +83,20 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   assert.equal((session.frames.read()!.state as {label:string}).label, "甲");
   assert.deepEqual(records.slice(3).map(r => r.error), ["tool_call_error", "tool_call_error", "tool_exception", "skill_missing"]);
   assert.equal(records[5].state_changed, null);
-  const feedback = afterTools.messages.filter(m => m.role === "tool");
+  const feedback = afterTools.input.filter(m => m.type === "function_call_output");
   assert.equal(feedback.length, records.length);
   for (const [i, m] of feedback.entries()) {
-    assert.deepEqual(JSON.parse(m.content as string), records[i]);
-    assert.equal(m.tool_call_id, records[i].call_id);
-    assert.ok(JSON.stringify(m.content).includes("state_changed"));
+    assert.deepEqual(JSON.parse(typeof m.output === "string" ? m.output : m.output![0].text!), records[i]);
+    assert.equal(m.call_id, records[i].call_id.split("|")[0]);
+    assert.ok(JSON.stringify(m.output).includes("state_changed"));
   }
   assert.ok(events.some(e => e.kind === "delta" && e.text === "已读取"));
   await session.compress(signal());
   assert.equal(session.history.length, 1);
   assert.equal(mock.requests[2].tools, undefined);
   assert.equal(mock.requests[2].service_tier, "fast");
-  assert.equal(mock.requests[2].reasoning_effort, "low");
-  assert.equal(mock.requests[2].max_completion_tokens, cfg.context.summary_tokens);
+  assert.equal(mock.requests[2].reasoning.effort, "low");
+  assert.equal(mock.requests[2].max_output_tokens, cfg.context.summary_tokens);
   assert.doesNotMatch(JSON.stringify(mock.requests[2]), /sensors\.md|base64|LOCAL_DEPTH_BUFFER|fixture-internal/);
   await session.prompt("继续", signal());
   const responses = events.filter(e => e.kind === "model_response").map(e => e.value);
@@ -104,9 +107,9 @@ test("真实 SDK 请求只含机器人资料和工具，技能按需加载，逐
   assert.deepEqual(responses.map(r => r.service_tier), ["fast", "default", "default", "default"]);
   assert.deepEqual(responses[0].tool_call_ids, records.map(r => r.call_id));
   assert.doesNotMatch(JSON.stringify(mock.requests), /res-1|model_response|total_tokens/);
-  assert.deepEqual(mock.requests[3].messages[0], first.messages[0]);
+  assert.deepEqual(mock.requests[3].input[0], first.input[0]);
   assert.deepEqual(mock.requests[3].tools, first.tools);
-  assert.match(JSON.stringify(mock.requests[3].messages), /历史已整理/);
+  assert.match(JSON.stringify(mock.requests[3].input), /历史已整理/);
   session.clear();
   assert.equal(session.usage.total, 410);
   assert.equal(session.history.length, 0);
@@ -160,11 +163,11 @@ test("Pi 在长工具循环中自动压缩，不拆工具回执，失败时保�
   assert.equal(s.usage.requests, mock.requests.length);
   assert.equal(s.usage.missing, 0);
   const last = mock.requests.at(-1)!;
-  assert.match(JSON.stringify(last.messages), /新指令/);
-  assert.deepEqual(last.messages[0], mock.requests[0].messages[0]);
-  const calls = last.messages.flatMap(m => m.tool_calls?.map(call => call.id) ?? []);
+  assert.match(JSON.stringify(last.input), /新指令/);
+  assert.deepEqual(last.input[0], mock.requests[0].input[0]);
+  const calls = last.input.filter(m => m.type === "function_call").map(m => m.call_id);
   assert.equal(calls.length, 1);
-  assert.deepEqual(last.messages.filter(m => m.role === "tool").map(m => m.tool_call_id), calls);
+  assert.deepEqual(last.input.filter(m => m.type === "function_call_output").map(m => m.call_id), calls);
   const history = structuredClone(s.history);
   const broken = responder(() => { throw new Error("网络异常"); });
   await assert.rejects(compact(s.history, cfg.context, openAI(cfg, "sk-local", broken.fetch), signal(), true));
@@ -184,7 +187,7 @@ test("请求只带最近的图像批次，旧帧仍可回读，按实际图像�
   await s.prompt("第一帧", signal());
   const first = s.frames.latestId!;
   await s.prompt("第二帧", signal());
-  const wire = JSON.stringify(mock.requests[1].messages);
+  const wire = JSON.stringify(mock.requests[1].input);
   assert.equal(mock.requests.length, 2);
   assert.doesNotMatch(wire, /private-buffer|cGljMQ==/);
   assert.match(wire, /cGljMg==/);
@@ -208,7 +211,7 @@ test("自动摘要异常时只保留原历史，不重复执行动作，不丢�
   assert.equal(s.usage.requests, mock.requests.length);
   assert.equal(s.usage.missing, 1);
   assert.equal(s.calls, 1);
-  assert.match(JSON.stringify(mock.requests.at(-1)!.messages), /原始历史.*记录新读数/);
+  assert.match(JSON.stringify(mock.requests.at(-1)!.input), /原始历史.*记录新读数/);
 });
 
 test("每个本体有独立的 Card 与技能目录，支持空技能列表，正文只在预览或使用时读取", async t => {
@@ -315,7 +318,7 @@ test("拒绝非官方端点和 Astra 不支持的推理及服务档位", t => {
   }
 });
 
-test("Chat Completions 只在授权头发送密钥，流式用量和实际服务等级不跨轮沿用", async () => {
+test("Responses 只在授权头发送密钥，流式用量和实际服务等级不跨轮沿用", async () => {
   const auth = "fixture-current";
   const mock = responder(() => "已读");
   const engine = openAI(cfg, auth, async (...args) => {
@@ -323,7 +326,7 @@ test("Chat Completions 只在授权头发送密钥，流式用量和实际服务
     assert.equal(authHeader, "Bearer " + auth);
     assert.doesNotMatch(String(args[1]?.body), /fixture-current|reasoning_content|private-thinking/);
     const response = await mock.fetch(...args);
-    const data = (await response.text()).replace('"content":null', '"reasoning_content":"private-thinking"')
+    const data = (await response.text())
       .replace('"service_tier":"default",', '');
     return new Response(data, { headers: response.headers });
   });
@@ -365,8 +368,8 @@ test("工具批次中途取消，已执行动作不重复，未执行动作与�
   await s.prompt("恢复", signal());
   assert.equal(count, 1);
   assert.equal((s.frames.read()!.state as { label: string }).label, "保留");
-  assert.deepEqual(mock.requests[1].messages.filter(m => m.role === "tool").map(m => m.tool_call_id),
-    records.map(r => r.call_id));
+  assert.deepEqual(mock.requests[1].input.filter(m => m.type === "function_call_output").map(m => m.call_id),
+    records.map(r => r.call_id.split("|")[0]));
 });
 
 test("动作成功后网络中断，下次指令能看到原回执，不自动重发动作或请求", async () => {
@@ -385,10 +388,10 @@ test("动作成功后网络中断，下次指令能看到原回执，不自动�
   assert.equal(s.calls, 1);
   assert.equal(s.history.at(-1)?.role, "toolResult");
   await s.prompt("确认状态", signal());
-  const messages = mock.requests[2].messages;
-  const results = messages.filter(m => m.role === "tool");
+  const messages = mock.requests[2].input;
+  const results = messages.filter(m => m.type === "function_call_output");
   assert.equal(results.length, 1);
-  const record = JSON.parse(results[0].content as string);
+  const record = JSON.parse(results[0].output as string);
   assert.equal(record.success, true);
   assert.equal(record.state_changed, true);
   assert.equal(record.data.label, "done");

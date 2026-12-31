@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 将工具循环和摘要迁至 Responses API，保留 Fast、low 和原工具参数，修复带函数工具时 Chat Completions 拒绝推理强度的问题。
 - 启动时自动使用终端的 HTTP(S) 代理，遵循 `NO_PROXY`，并在 `--check` 中显示启用状态。代理格式错误时隐藏地址和口令。
 - 主对话和历史摘要切换到 OpenAI GPT-6.3 Astra，使用 Fast 模式与最低推理档 low。日志及 `/status` 记录服务端实际返回的服务等级。
 - 恢复用户级 `pi-auth.json` 的 `ora:OPENAI_API_KEY` 读取。环境变量优先，`--check` 显示凭据来源，其他服务的条目不参与选择。

@@ -7,7 +7,7 @@
 1. [commands.ts](src/commands.ts) 处理本地斜杠命令。新消息立即回显并中断正在运行的请求。收到在途工具的回执后，[loop.ts](src/loop.ts) 重新采集，再将停止期间的补充按输入顺序一并交给新的 Pi 循环。
 2. [tools.ts](src/tools.ts) 分配会话内唯一编号并复制快照。图像和公开读数与用户指令一起发送，本机深度等私有数据留在快照中。可按编号重读最近的快照，保留数量由 `context.snapshots` 控制。
 3. [profile.ts](src/profile.ts) 组装 Card 和 Skill 索引，[loop.ts](src/loop.ts) 将它们与当前工具定义作为固定前缀。Pi 顺序运行工具，不插入场景说明、执行监管或自动重试。
-4. [model.ts](src/model.ts) 通过 Pi 的 Chat Completions 客户端调用 OpenAI GPT-6.3 Astra。保留原系统前缀、工具参数及调用编号，终端只显示最终正文、工具调用和回执。模型不会收到 Shell、读写工程文件等编程工具。
+4. [model.ts](src/model.ts) 通过 Pi 的 Responses 客户端调用 OpenAI GPT-6.3 Astra。以 `store: false` 运行，跨轮传回推理签名和工具回执。保留原系统前缀、工具参数及调用编号，终端只显示最终正文、工具调用和回执。模型不会收到 Shell、读写工程文件等编程工具。
 5. [terminal.ts](src/terminal.ts) 渲染增量正文与简短回执。发送前保存本轮输入和已完成的摘要，每批调用结束后保存回执。后续请求失败不会抹掉此前已执行的动作。取消时保留已返回的结果，为未执行的调用补齐取消回执。
 
 ## 终端显示
@@ -35,7 +35,7 @@
 
 ## 模型用量
 
-[model.ts](src/model.ts) 通过 Pi 的 `onProviderStreamEvent` 读取 [OpenAI 流式响应](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的 `id`、`model`、`service_tier` 和 `usage.total_tokens`。取首个非空标识与型号、最后一个有效服务等级及总量。用量可以来自 `choices` 为空的最终分块。`service_tier` 缺报时记为 `null`，与配置中请求的 `fast` 分开。总量包括输入和输出，无需再累加缓存命中或推理 token。响应统计不进入后续模型请求，也不保存原始分块、请求头或推理正文。
+[model.ts](src/model.ts) 通过 Pi 的 `onProviderStreamEvent` 读取 [OpenAI 流式响应](https://developers.openai.com/api/reference/resources/responses/methods/create) 的 `id`、`model`、`service_tier` 和 `usage.total_tokens`。取首个非空标识与型号、最后一个有效服务等级及总量。用量来自 `response.completed` 等事件中的 `response.usage`。`service_tier` 缺报时记为 `null`，与配置中请求的 `fast` 分开。总量包括输入和输出，无需再累加缓存命中或推理 token。响应统计不进入后续模型请求，也不保存原始分块、请求头或推理正文。
 
 主循环在每个助手消息结束时记录一次 `agent`，包括只调用工具的轮次。自动摘要和手动 `/compact` 都在独立请求结束后记录一次 `compact`，即使摘要最终未被采用。失败、取消和截断可看 `stop_reason`。没有收到服务端 ID 时留空，不使用工具编号或本地生成的 ID 替代。
 
